@@ -95,12 +95,15 @@ function isExcludedFromProxy(hostname: string, pattern: string): boolean {
  * @param options.disableTlsVerification Per-request override of the app-wide
  *   `requests.disable_tls_verification` setting (the request's
  *   `disable_tls_verification` option). `undefined` falls back to the setting.
+ * @param options.singleConnection Keep every request this dispatcher makes on one
+ *   connection. NTLM needs it: it authenticates the connection, and a normal pool opens a
+ *   new one for a request that follows another straight away.
  */
 export function getDispatcher(
   settings: any,
   requestUrl: string,
   clientCertificate?: ClientCertificateConnectOptions,
-  options?: { disableTlsVerification?: boolean },
+  options?: { disableTlsVerification?: boolean; singleConnection?: boolean },
 ): {
   dispatcher?: Agent | ProxyAgent;
   proxyInfo?: { name: string; host: string; port: number };
@@ -130,9 +133,13 @@ export function getDispatcher(
   });
   const getTlsInfo = () => tlsInfo;
 
+  // One connection per origin queues requests onto it instead of opening another.
+  const connectionLimit = options?.singleConnection ? { connections: 1 } : {};
+
   const directAgent = () =>
     new Agent({
       ...(hasTargetTls ? { connect: targetTls } : {}),
+      ...connectionLimit,
       factory,
       bodyTimeout: timeoutMs,
       headersTimeout: timeoutMs,
@@ -178,6 +185,7 @@ export function getDispatcher(
     dispatcher: new ProxyAgent({
       uri: proxyUrl,
       ...(hasTargetTls ? { requestTls: targetTls } : {}),
+      ...connectionLimit,
       factory,
       bodyTimeout: timeoutMs,
       headersTimeout: timeoutMs,
