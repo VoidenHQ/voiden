@@ -103,6 +103,11 @@ interface ResponseRunsState {
   lastDocs: Record<string, unknown>;
   /** "tabId:sectionIndex" → section id of the request last run at that position */
   sectionIds: Record<string, string>;
+  /**
+   * Old-version tabs (#641): tabId → short hash its runs are tagged with, or null while it
+   * runs the current file for comparison (those runs are tagged as the current file).
+   */
+  tabCommits: Record<string, string | null>;
 
   /** Shared view preferences for every Compare view */
   bodyView: DiffBodyView;
@@ -114,6 +119,15 @@ interface ResponseRunsState {
   record: (tabId: string, sectionIndex: number, doc: unknown, source?: ResponseRun["source"]) => void;
   /** Link a tab to its file, loading the runs saved for that file */
   linkTab: (tabId: string, filePath: string) => Promise<void>;
+  /** Tag a tab's next runs with `shortHash`, or (null) as the current file. Such runs are never saved. */
+  setTabCommit: (tabId: string, shortHash: string | null) => void;
+  /**
+   * Copy the current file's runs of one request into an old-version tab, so Compare can put
+   * the two side by side. The current file's own runs are only read, never changed.
+   */
+  borrowFileRuns: (tabId: string, sectionId: string, filePath: string) => Promise<void>;
+  /** Forget every run of a tab in memory (an old-version tab switching to another file) */
+  resetTabRuns: (tabId: string) => void;
   /** Forget every run of one request (by runKey), in memory and on disk */
   forgetRuns: (key: string) => void;
   toggleCompare: (key: string, open?: boolean) => void;
@@ -199,6 +213,7 @@ export const useResponseRunsStore = create<ResponseRunsState>((set, get) => ({
   tabSources: {},
   lastDocs: {},
   sectionIds: {},
+  tabCommits: {},
   bodyView: "semantic",
   ignoreVolatile: true,
   showUnchanged: false,
@@ -236,6 +251,9 @@ export const useResponseRunsStore = create<ResponseRunsState>((set, get) => ({
     const id = state.nextId[key] ?? 1;
     const run = snapshotRun(doc, id, source);
     if (!run) return;
+    const commit = state.tabCommits[tabId];
+    if (commit) run.commit = commit;
+    else if (commit === null) run.current = true;
     set((s) => ({
       runs: { ...s.runs, [key]: [run, ...(s.runs[key] ?? [])].slice(0, MAX_RUNS_PER_SECTION) },
       nextId: { ...s.nextId, [key]: id + 1 },
@@ -291,6 +309,43 @@ export const useResponseRunsStore = create<ResponseRunsState>((set, get) => ({
     }
     if (saved || hadUnsaved) scheduleSave(tabId);
   },
+
+  setTabCommit: (tabId, shortHash) => set((s) => ({ tabCommits: { ...s.tabCommits, [tabId]: shortHash } })),
+
+  borrowFileRuns: async (tabId, sectionId, filePath) => {
+    const state = get();
+    // An open tab of the file has the freshest runs; otherwise read what was saved for it.
+    const openTab = Object.keys(state.tabSources).find((t) => t !== tabId && state.tabSources[t] === filePath);
+    let source = openTab ? state.runs[`${openTab}:${sectionId}`] : undefined;
+    if (!source) {
+      try {
+        const saved = readSaved(await idbGet<SavedFile | SavedFileV2 | LegacySavedFile>(filePath, runsDb()));
+        source = saved?.sections[sectionId]?.runs;
+      } catch (e) {
+        console.error("[response runs] Could not read past responses:", e);
+      }
+    }
+    const key = `${tabId}:${sectionId}`;
+    set((s) => {
+      // Runs made in this tab (old version, or current file run alongside) stay; copies are refreshed.
+      const own = (s.runs[key] ?? []).filter((r) => !r.borrowed);
+      const seen = new Set(own.map((r) => r.timestamp));
+      const borrowed = (source ?? [])
+        .filter((r) => !r.commit && !seen.has(r.timestamp))
+        .map((r) => ({ ...r, current: true as const, borrowed: true as const }));
+      const merged = [...own, ...borrowed].sort((a, b) => b.timestamp - a.timestamp).slice(0, MAX_RUNS_PER_SECTION);
+      // One numbering across both, oldest #1, so every run in the picker has its own id.
+      const runs = merged.map((r, i) => ({ ...r, id: merged.length - i }));
+      return { runs: { ...s.runs, [key]: runs }, nextId: { ...s.nextId, [key]: runs.length + 1 } };
+    });
+  },
+
+  resetTabRuns: (tabId) =>
+    set((s) => {
+      const drop = <T,>(rec: Record<string, T>) =>
+        Object.fromEntries(Object.entries(rec).filter(([k]) => !k.startsWith(`${tabId}:`))) as Record<string, T>;
+      return { runs: drop(s.runs), nextId: drop(s.nextId), lastDocs: drop(s.lastDocs), compareOpen: drop(s.compareOpen), sectionIds: drop(s.sectionIds) };
+    }),
 
   forgetRuns: (key) => {
     const { tabId } = splitKey(key);

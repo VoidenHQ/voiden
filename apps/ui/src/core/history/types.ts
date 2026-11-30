@@ -66,9 +66,23 @@ export interface HistoryResponseEntry {
 
 // ─── Entry ───────────────────────────────────────────────────────────────────
 
+/** Which version of the .void file sent a request (#641). */
+export interface HistoryGitInfo {
+  /** Full hash of the last commit that touched the file */
+  commit: string;
+  shortHash: string;
+  /** The file had uncommitted changes when it ran */
+  dirty: boolean;
+  /** Sent from an old version opened from Commit History, not from the current file */
+  oldVersion?: boolean;
+}
+
 export interface HistoryEntry {
   id: string;
   timestamp: number;
+
+  /** Version of the file the request came from; absent outside git or on older entries */
+  git?: HistoryGitInfo;
 
   // ── New adapter-based fields (present on entries created after the refactor) ──
 
