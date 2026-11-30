@@ -990,7 +990,7 @@ export const HistorySidebar: React.FC = () => {
           <Search size={11} className="text-comment shrink-0" />
           <input
             type="text"
-            placeholder="Search URL, method, file…"
+            placeholder="Search URL, method, file, commit…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             onClick={(e) => e.stopPropagation()}

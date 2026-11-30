@@ -276,8 +276,11 @@ declare global {
         resolveBinaryConflict: (file: string, side: "current" | "incoming", repo?: string | null) => Promise<{ success: boolean }>;
         /** `repo` pins the call to one repo; omitted, the repo selected in Source Control is used. */
         getRepoRoot: (repo?: string | null) => Promise<string | null>;
-        /** Last commit that touched a file, and whether it has uncommitted changes. Null outside git. */
-        fileRevision: (absPath: string) => Promise<{ commit: string; shortHash: string; dirty: boolean } | null>;
+        /**
+         * Last commit that touched a file (absolute path), in the file's own repository, and whether
+         * the file has uncommitted changes. Null outside git or when the file was never committed.
+         */
+        fileRevision: (absPath: string) => Promise<{ commit: string; shortHash: string; subject: string; dirty: boolean } | null>;
         /** Git repos in the active project (cheap: no git processes), and the one Source Control works on. */
         listRepos: (refresh?: boolean) => Promise<{
           repos: { path: string; name: string; relativePath: string; branch: string | null }[];
