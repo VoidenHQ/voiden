@@ -438,6 +438,23 @@ ipcMain.handle("git:getFileAtBranch", async (event:IpcMainInvokeEvent, branch: s
   }
 });
 
+// The last commit that touched a file, and whether the file has changes since,
+// so a request's history entry can say which version of the .void file sent it (#641).
+// Read-only; null when the file isn't in a git repo or has never been committed.
+ipcMain.handle("git:fileRevision", async (_event: IpcMainInvokeEvent, absPath: string) => {
+  if (typeof absPath !== "string" || !path.isAbsolute(absPath)) return null;
+  try {
+    const git = simpleGit(path.dirname(absPath), { timeout: { block: 5000 } });
+    const out = (await git.raw(["log", "-1", "--format=%H%x09%h", "--", absPath])).trim();
+    if (!out) return null;
+    const [commit, shortHash] = out.split("\t");
+    const status = (await git.raw(["status", "--porcelain", "--", absPath])).trim();
+    return { commit, shortHash, dirty: status.length > 0 };
+  } catch {
+    return null;
+  }
+});
+
 export const aggregateGitStatus = (nodes: TreeNode[]): any => {
   let highestPriority = 0;
   let aggregatedStatus: any = null;

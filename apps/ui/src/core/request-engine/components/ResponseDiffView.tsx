@@ -105,8 +105,17 @@ function relTime(ts: number): string {
   return `${Math.floor(d / 86400_000)}d ago`;
 }
 
-const runLabel = (r: ResponseRun) =>
-  `#${r.id} · ${r.method ? `${r.method} ` : ""}${r.status ?? "—"} · ${r.source === "file" ? "saved in file" : relTime(r.timestamp)}`;
+/** Where a run came from: the file's saved response, an old version (#641), the current file, or just when. */
+const runOrigin = (r: ResponseRun) =>
+  r.source === "file"
+    ? "saved in file"
+    : r.commit
+      ? `@${r.commit} · ${relTime(r.timestamp)}`
+      : r.current
+        ? `current file · ${relTime(r.timestamp)}`
+        : relTime(r.timestamp);
+
+const runLabel = (r: ResponseRun) => `#${r.id} · ${r.method ? `${r.method} ` : ""}${r.status ?? "—"} · ${runOrigin(r)}`;
 
 // ─── Small pieces ────────────────────────────────────────────────────────────
 
@@ -460,7 +469,7 @@ function RunPicker({ side, run, runs, other, onPick }: { side: "a" | "b"; run: R
             <StatusDot status={run.status} />
             <span className="font-mono text-xs font-semibold">{run.status ?? "—"}</span>
             <span className="text-xs text-comment truncate">
-              #{run.id} · {run.source === "file" ? "saved in file" : relTime(run.timestamp)}
+              #{run.id} · {runOrigin(run)}
             </span>
             <ChevronDown size={12} className="text-comment group-hover:text-text flex-shrink-0" />
           </button>
@@ -487,7 +496,7 @@ function RunPicker({ side, run, runs, other, onPick }: { side: "a" | "b"; run: R
                 <span className="font-semibold w-8">{r.status ?? "—"}</span>
                 <span className="w-12 font-bold" style={{ color: methodColor(r.method) }}>{r.method ?? ""}</span>
                 <span className="flex-1 min-w-0 truncate font-sans">
-                  #{r.id} · {r.source === "file" ? "saved in file" : relTime(r.timestamp)}
+                  #{r.id} · {runOrigin(r)}
                 </span>
                 {!isOther && !sameEndpoint(r, other) && (
                   <Tip label={<span className="font-mono break-all">{endpointOf(r)}</span>} side="right">
@@ -575,10 +584,15 @@ export function ResponseDiffView({ runKey: key, fill = false }: { runKey: string
   }, []);
 
   const list = runs ?? [];
-  const runB = list.find((r) => r.id === pick.b) ?? list[0];
-  // By default A is the latest earlier run that called the same endpoint as B.
+  // Next to an old version's runs (#641), the default is that version (A) against the current file (B).
+  const oldRun = list.find((r) => r.commit);
+  const currentRun = list.find((r) => r.current);
+  const versusCurrent = !!oldRun && !!currentRun;
+  const runB = list.find((r) => r.id === pick.b) ?? (versusCurrent ? currentRun : list[0]);
+  // Otherwise A is the latest earlier run that called the same endpoint as B.
   const runA =
     list.find((r) => r.id === pick.a && r.id !== runB?.id) ??
+    (versusCurrent && pick.b === null ? oldRun : undefined) ??
     list.find((r) => r !== runB && sameEndpoint(r, runB)) ??
     list.find((r) => r !== runB);
 

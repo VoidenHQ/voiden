@@ -14,7 +14,7 @@ import { SendRequestButton } from "./SendRequestButton";
 import { ResponseViewer, type ResponseViewerHandle } from "./ResponseViewer";
 import { useMemo, useEffect, useCallback, useState, useRef, useSyncExternalStore } from "react";
 import { usePluginStore, type ResponsePanelSection } from "@/plugins";
-import { Search, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown } from "lucide-react";
+import { Search, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, GitCommitHorizontal } from "lucide-react";
 import { useGetPanelTabs } from "@/core/layout/hooks";
 import { parseMarkdown } from "@/core/editors/voiden/markdownConverter";
 import { getSchema } from "@tiptap/core";
@@ -106,6 +106,13 @@ export function ResponsePanelContainer() {
   const activeTab = panelData?.tabs?.find((tab) => tab.id === activeTabId);
   const isVoidFile = activeTab?.title?.endsWith(".void") ?? false;
   const activeFilePath = (activeTab as any)?.source || undefined;
+  // File-at-commit tabs can run the file as it was (#641); their responses are that version's.
+  const oldVersion = useMemo(() => {
+    const meta = (activeTab as any)?.meta;
+    return activeTab?.type === "diff" && !meta?.isWorkingDirectory && typeof meta?.compareBranch === "string" && /^[0-9a-f]{7,40}$/i.test(meta.compareBranch)
+      ? { shortHash: meta.compareBranch.slice(0, 7) }
+      : null;
+  }, [activeTab]);
 
   // All plugin-registered response panel sections with results for the active tab
   const pluginResponseSections = useRegisteredResponsePanelSections(activeTabId);
@@ -638,6 +645,17 @@ export function ResponsePanelContainer() {
           </div>
         )}
       </div>}
+
+      {/* An old version opened from Commit History (#641): say where these responses came from */}
+      {oldVersion && activeTabId && hasAnyResponse(responses[activeTabId]) && (
+        <div className="px-3 py-1 border-b border-border bg-accent/10 text-[11px] text-comment flex items-center gap-1.5 flex-shrink-0 min-w-0">
+          <GitCommitHorizontal size={12} className="text-accent flex-shrink-0" />
+          <span className="truncate">
+            Old version at <span className="font-mono text-accent">{oldVersion.shortHash}</span>, sent to today&apos;s API with the current environment.
+            Open <span className="text-text">Compare</span> to see it next to the current file.
+          </span>
+        </div>
+      )}
 
       {/* Hidden — mounts SendRequestButton for Cmd+Enter hotkey registration */}
       {isVoidFile && <div className="hidden"><SendRequestButton /></div>}

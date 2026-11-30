@@ -8,6 +8,7 @@ import { historyAdapterRegistry } from '../adapterRegistry';
 import { voidenTheme } from '@/core/editors/code/CodeEditor';
 import { renderLang } from '@/core/editors/code/lib/extensions/renderLang';
 import { Clock, RotateCcw, Copy, Check, Trash2, Search, Zap, MoreHorizontal, Download, Square, CheckSquare, X, ChevronDown, ChevronRight, ChevronsUpDown, ChevronsDownUp, Loader2, FileText, AlertTriangle, Paperclip } from 'lucide-react';
+import { HistoryCommitChip, matchesCommit } from './HistoryCommitChip';
 import { useResponseStore } from '@/core/request-engine/stores/responseStore';
 import { METHOD_COLORS } from '@/constants';
 import { Tip } from '@/core/components/ui/Tip';
@@ -378,6 +379,7 @@ const EntryCard: React.FC<EntryCardProps> = ({ entry, isCopied, query, sourceFil
           <span className={`text-xs font-mono font-semibold ${statusBadge(meta.statusCode, meta.error)}`}>
             {status}
           </span>
+          <HistoryCommitChip git={entry.git} />
           {attachmentChanges.length > 0 && (
             <Tip
               label={attachmentChanges.map((c) => `${c.name}: ${c.status}`).join('\n')}
@@ -936,6 +938,7 @@ export const HistorySidebar: React.FC = () => {
       if (m.url.toLowerCase().includes(q)) return true;
       if ((m.method ?? '').toLowerCase().includes(q)) return true;
       if (String(m.statusCode ?? '').includes(q)) return true;
+      if (matchesCommit(e.git, q)) return true;
       if (activeSource && activeSource.toLowerCase().includes(q)) return true;
       if (e.request?.fileAttachments?.some(
         (a) => a.name.toLowerCase().includes(q) || a.key.toLowerCase().includes(q),

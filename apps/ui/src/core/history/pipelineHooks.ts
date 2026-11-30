@@ -7,7 +7,7 @@
  *   Falls back to inline REST-API logic if no adapter is registered yet.
  */
 
-import { FileAttachmentMeta, HistoryEntry } from './types';
+import { FileAttachmentMeta, HistoryEntry, HistoryGitInfo } from './types';
 import { useHistoryStore } from './historyStore';
 import { appendToHistory } from './historyManager';
 import { historyAdapterRegistry } from './adapterRegistry';
@@ -16,6 +16,17 @@ import { stringifyJsonSafe } from '@/core/request-engine/parseJsonSafe';
 /** Cached between pre-processing and post-processing within a single request */
 let cachedFilePath: string | null = null;
 let cachedProjectPath: string | null = null;
+let cachedGitPreset: HistoryGitInfo | null = null;
+
+/** The file's version: set on the editor for an old version, otherwise looked up from git. */
+async function lookupGit(preset: HistoryGitInfo | null, filePath: string): Promise<HistoryGitInfo | null> {
+  if (preset?.commit) return preset;
+  try {
+    return (await (window as any).electron?.git?.fileRevision?.(filePath)) ?? null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Injected during core init — provides access to the project path getter
@@ -42,6 +53,7 @@ export function initHistoryContext(
 export async function preProcessingHistoryHook(_context: any): Promise<void> {
   cachedFilePath = null;
   cachedProjectPath = null;
+  cachedGitPreset = null;
 
   try {
     // editor.storage.source is set when the editor mounts and is always
@@ -49,6 +61,8 @@ export async function preProcessingHistoryHook(_context: any): Promise<void> {
     // onRequestBuilt callback that fires *after* pre-processing completes.
     const source: string | null = _context?.editor?.storage?.source ?? null;
     cachedFilePath = source;
+    // An old version opened from Commit History says which commit it is (#641).
+    cachedGitPreset = _context?.editor?.storage?.gitRevision ?? null;
 
     if (getProjectPathFn) {
       cachedProjectPath = await getProjectPathFn();
@@ -68,9 +82,11 @@ export async function preProcessingHistoryHook(_context: any): Promise<void> {
 export async function postProcessingHistoryHook(context: any): Promise<void> {
   const filePath = cachedFilePath;
   const projectPath = cachedProjectPath;
+  const gitPreset = cachedGitPreset;
 
   cachedFilePath = null;
   cachedProjectPath = null;
+  cachedGitPreset = null;
 
   if (!filePath || !projectPath) return;
 
@@ -112,6 +128,9 @@ export async function postProcessingHistoryHook(context: any): Promise<void> {
       // ── Fallback path: inline REST-API logic (no adapter registered yet) ──
       entry = await buildFallbackEntry(requestState, responseState, projectPath);
     }
+
+    const git = await lookupGit(gitPreset, filePath);
+    if (git) entry.git = git;
 
     const updated = await appendToHistory(projectPath, filePath, entry, retentionDays);
     const store = useHistoryStore.getState();

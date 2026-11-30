@@ -28,6 +28,12 @@ export interface ResponseRun {
   /** UTF-8 size of the body */
   bytes: number;
   binary: boolean;
+  /** Short hash, when an old version of the file (opened from Commit History) sent this run */
+  commit?: string;
+  /** A run of the current file, shown next to an old version's runs for comparison */
+  current?: true;
+  /** Copied in from the current file's own saved runs (refreshed on each old-version run) */
+  borrowed?: true;
 }
 
 // ─── Snapshot ────────────────────────────────────────────────────────────────
