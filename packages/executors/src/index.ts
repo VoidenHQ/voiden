@@ -35,6 +35,9 @@ export {
   RESERVED_PROFILE_NAMES,
 } from './clientCertificates.js'
 
+export type { RequestAuth, ExecutorAuthType, PreparedAuth } from './auth/index.js'
+export { EXECUTOR_AUTH_TYPES, isExecutorAuth } from './auth/index.js'
+
 export * from './pipeline/index.js'
 
 export type { HeadlessEditor, RequestBuildHandler, ResponseProcessHandler } from './orchestrator.js'
