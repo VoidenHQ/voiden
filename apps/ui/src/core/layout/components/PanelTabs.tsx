@@ -12,20 +12,24 @@ import {
   Blocks,
   Terminal,
   Lock,
-  ChevronDown, FolderCog } from "lucide-react";
+  ChevronDown,
+  Check,
+  MoreHorizontal,
+  FolderCog } from "lucide-react";
 import { useProjectLock } from "@/core/file-system/hooks";
 import { cn, isMac } from "@/core/lib/utils";
 import { VSCodeFileIcon } from "@/core/lib/vscodeFileIcon";
 import { useActivateTab, useGetPanelTabs, useClosePanelTab, useDuplicatePanelTab, useReloadPanelTab, useSetTabsOrder, useClosePanelTabs, usePromotePendingTab } from "@/core/layout/hooks";
 import * as ContextMenu from "@radix-ui/react-context-menu";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { TabActionsMenuContent, type TabActions } from "./TabActionsMenu";
 import { useEditorStore } from "@/core/editors/voiden/VoidenEditor";
 import { getSchema } from "@tiptap/core";
 import { voidenExtensions } from "@/core/editors/voiden/extensions";
 import { prosemirrorToMarkdown } from "@/core/file-system/hooks";
-import { useEditorEnhancementStore, emitPluginEvent, getContextMenuItems } from "@/plugins";
+import { useEditorEnhancementStore, emitPluginEvent } from "@/plugins";
 import { usePanelStore } from "@/core/stores/panelStore";
 import { getQueryClient } from "@/main";
-import { Kbd } from "@/core/components/ui/kbd";
 import { Tip } from "@/core/components/ui/Tip";
 import { useSettings } from "@/core/settings/hooks/useSettings";
 import { matchesShortcut, getShortcutLabel } from "@/core/shortcuts";
@@ -158,8 +162,10 @@ const TabComponent = ({
   const { locked: projectLocked } = useProjectLock();
   const { bottomPanelRef, closeBottomPanel } = usePanelStore();
 
-  const handleClose = (e: React.MouseEvent) => {
-    e.stopPropagation();
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  const handleClose = (e?: React.MouseEvent) => {
+    e?.stopPropagation();
     let contentToSend = unsavedContent;
     if (tab.source && tab.source.endsWith(".void") && unsavedContent) {
       const schema = getSchema([...voidenExtensions, ...useEditorEnhancementStore.getState().voidenExtensions]);
@@ -180,58 +186,36 @@ const TabComponent = ({
     }
   };
 
-  const handleDuplicate = () => duplicateTab(tab.id);
-  const handleReload = () => reloadTab(tab.id);
-  const handleCloseOtherTabs = () => {
-    const currentIndex = tabs.findIndex((t) => t.id === tab.id);
-    const tabsClosed: Array<{ tabId: string; unsavedContent?: string }> = [];
-    [...tabs.slice(0, currentIndex), ...tabs.slice(currentIndex + 1)].forEach((t) => {
-      let contentToSend = t.type === "document" ? useEditorStore.getState().unsaved[t.id] : '';
-      if (t.source && t.source.endsWith(".void") && contentToSend) {
-        const schema = getSchema([...voidenExtensions, ...useEditorEnhancementStore.getState().voidenExtensions]);
-        contentToSend = prosemirrorToMarkdown(contentToSend, schema);
-      }
-      tabsClosed.push({ tabId: t.id, unsavedContent: contentToSend });
-    });
-    closeTabs(panel, tabsClosed);
-  };
-  const handleCloseTabsToLeft = () => {
-    const currentIndex = tabs.findIndex((t) => t.id === tab.id);
-    const tabsClosed: Array<{ tabId: string; unsavedContent?: string }> = [];
-    tabs.slice(0, currentIndex).forEach((t) => {
+  const currentIndex = tabs.findIndex((t) => t.id === tab.id);
+
+  // Bulk close: the main process prompts "save changes?" for each dirty
+  // document in the list, and Cancel keeps only that tab open.
+  const closeMany = (targets: Tab[]) => {
+    if (targets.length === 0) return;
+    const tabsClosed = targets.map((t) => {
       let contentToSend = t.type === "document" ? useEditorStore.getState().unsaved[t.id] : undefined;
       if (t.source && t.source.endsWith(".void") && contentToSend) {
         const schema = getSchema([...voidenExtensions, ...useEditorEnhancementStore.getState().voidenExtensions]);
         contentToSend = prosemirrorToMarkdown(contentToSend, schema);
       }
-      tabsClosed.push({ tabId: t.id, unsavedContent: contentToSend });
+      return { tabId: t.id, unsavedContent: contentToSend };
     });
     closeTabs(panel, tabsClosed);
   };
-  const handleCloseTabsToRight = () => {
-    const currentIndex = tabs.findIndex((t) => t.id === tab.id);
-    const tabsClosed: Array<{ tabId: string; unsavedContent?: string }> = [];
-    tabs.slice(currentIndex + 1).forEach((t) => {
-      let contentToSend = t.type === "document" ? useEditorStore.getState().unsaved[t.id] : undefined;
-      if (t.source && t.source.endsWith(".void") && contentToSend) {
-        const schema = getSchema([...voidenExtensions, ...useEditorEnhancementStore.getState().voidenExtensions]);
-        contentToSend = prosemirrorToMarkdown(contentToSend, schema);
-      }
-      tabsClosed.push({ tabId: t.id, unsavedContent: contentToSend });
-    });
-    closeTabs(panel, tabsClosed);
-  };
-  const handleCloseAllTabs = () => {
-    const tabsClosed: Array<{ tabId: string; unsavedContent?: string }> = [];
-    tabs.forEach((t) => {
-      let contentToSend = t.type === "document" ? useEditorStore.getState().unsaved[t.id] : undefined;
-      if (t.source && t.source.endsWith(".void") && contentToSend) {
-        const schema = getSchema([...voidenExtensions, ...useEditorEnhancementStore.getState().voidenExtensions]);
-        contentToSend = prosemirrorToMarkdown(contentToSend, schema);
-      }
-      tabsClosed.push({ tabId: t.id, unsavedContent: contentToSend });
-    });
-    closeTabs(panel, tabsClosed);
+
+  // Every action targets THIS tab (the one whose ⋯ / context menu was used),
+  // not whichever tab happens to be active.
+  const actions: TabActions = {
+    close: () => handleClose(),
+    duplicate: () => duplicateTab(tab.id),
+    reload: () => reloadTab(tab.id),
+    closeAll: () => closeMany(tabs),
+    closeOthers: () => closeMany(tabs.filter((t) => t.id !== tab.id)),
+    closeToLeft: () => closeMany(tabs.slice(0, currentIndex)),
+    closeToRight: () => closeMany(tabs.slice(currentIndex + 1)),
+    canCloseOthers: tabs.length > 1,
+    canCloseToLeft: currentIndex > 0,
+    canCloseToRight: currentIndex !== -1 && currentIndex < tabs.length - 1,
   };
 
   const handleMouseDown = (e: React.MouseEvent) => {
@@ -331,73 +315,54 @@ const TabComponent = ({
             {getTabIcon(tab)}
             <span className={cn("truncate", tab.pending && "px-2 italic")}>{getTabDisplayTitle(tab)}</span>
           </div>
-          <Tip label={<><span>Close tab</span>{isActive && <span className="ml-4">{getShortcutLabel("CloseTab")}</span>}</>} side="bottom">
-            <button className="p-0.5 hover:bg-active rounded-sm opacity-0 group-hover:opacity-100" onClick={handleClose}>
-              <X size={14} className="text-comment" strokeWidth={2.5} />
-            </button>
-          </Tip>
+          {/* Tab controls: always shown on the active tab (and while this tab's
+              menu is open), hover-only otherwise. `invisible` (visibility:hidden)
+              keeps the space reserved so tab widths don't jump on hover. */}
+          <div
+            className={cn(
+              "flex items-center gap-0.5",
+              isActive || menuOpen ? "visible" : "invisible group-hover:visible"
+            )}
+          >
+            <DropdownMenu.Root open={menuOpen} onOpenChange={setMenuOpen} modal={false}>
+              <Tip label="Tab actions" side="bottom">
+                <DropdownMenu.Trigger asChild>
+                  <button
+                    type="button"
+                    aria-label="Tab actions"
+                    className={cn(
+                      "p-0.5 rounded-sm hover:bg-active text-comment hover:text-text",
+                      menuOpen && "bg-active text-text"
+                    )}
+                    // Opening the menu must not switch to (or close) this tab.
+                    onClick={(e) => e.stopPropagation()}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                    draggable={false}
+                    onDragStart={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                  >
+                    <MoreHorizontal size={14} strokeWidth={2.5} />
+                  </button>
+                </DropdownMenu.Trigger>
+              </Tip>
+              <TabActionsMenuContent variant="dropdown" tab={tab} actions={actions} />
+            </DropdownMenu.Root>
+            <Tip label={<><span>Close tab</span>{isActive && <span className="ml-4">{getShortcutLabel("CloseTab")}</span>}</>} side="bottom">
+              <button
+                type="button"
+                aria-label="Close tab"
+                className="p-0.5 hover:bg-active rounded-sm text-comment hover:text-text"
+                onClick={handleClose}
+                onDoubleClick={(e) => e.stopPropagation()}
+              >
+                <X size={14} strokeWidth={2.5} />
+              </button>
+            </Tip>
+          </div>
         </div>
       </ContextMenu.Trigger>
-      <ContextMenu.Portal>
-        <ContextMenu.Content align="end" sideOffset={5} className="z-[110] bg-bg border border-border rounded-sm shadow-lg py-1 text-sm text-text">
-          <ContextMenu.Item
-            onSelect={handleClose}
-            className="flex items-center justify-between px-3 py-1 hover:bg-active cursor-pointer focus:outline-none"
-          >
-            <span>Close Tab</span>
-            <Kbd keys="⌘W" size="sm"></Kbd>
-          </ContextMenu.Item>
-          <ContextMenu.Item
-            onSelect={handleDuplicate}
-            className="flex items-center justify-between px-3 py-1 hover:bg-active cursor-pointer focus:outline-none"
-          >
-            <span>Duplicate Tab</span>
-          </ContextMenu.Item>
-          <ContextMenu.Item
-            onSelect={handleCloseAllTabs}
-            className="flex items-center justify-between px-3 py-1 hover:bg-active cursor-pointer focus:outline-none"
-          >
-            <span>Close All</span>
-          </ContextMenu.Item>
-          <ContextMenu.Item
-            onSelect={handleCloseOtherTabs}
-            className="flex items-center justify-between px-3 py-1 hover:bg-active cursor-pointer focus:outline-none"
-          >
-            <span>Close Others</span>
-          </ContextMenu.Item>
-          <ContextMenu.Item
-            onSelect={handleCloseTabsToLeft}
-            className="flex items-center justify-between px-3 py-1 hover:bg-active cursor-pointer focus:outline-none"
-          >
-            <span>Close Tabs to Left</span>
-          </ContextMenu.Item>
-          <ContextMenu.Item
-            onSelect={handleCloseTabsToRight}
-            className="flex items-center justify-between px-3 py-1 hover:bg-active cursor-pointer focus:outline-none"
-          >
-            <span>Close Tabs to Right</span>
-          </ContextMenu.Item>
-
-          <ContextMenu.Separator className="my-1 h-px bg-border" />
-          <ContextMenu.Item
-            onSelect={handleReload}
-            className="flex items-center justify-between px-3 py-1 hover:bg-active cursor-pointer focus:outline-none"
-          >
-            <span>Reload Tab</span>
-            <Kbd keys="⌘R" size="sm"></Kbd>
-          </ContextMenu.Item>
-          {getContextMenuItems('tab', tab).map((item) => (
-            <ContextMenu.Item
-              key={item.id}
-              onSelect={() => item.action(tab)}
-              className="flex items-center gap-2 px-3 py-1 hover:bg-active cursor-pointer focus:outline-none"
-            >
-              {item.icon && <item.icon size={14} className="text-comment" />}
-              <span>{item.label}</span>
-            </ContextMenu.Item>
-          ))}
-        </ContextMenu.Content>
-      </ContextMenu.Portal>
+      {/* Right-click opens the very same menu as the ⋯ button. */}
+      <TabActionsMenuContent variant="context" tab={tab} actions={actions} />
     </ContextMenu.Root>
   );
 };
@@ -413,21 +378,8 @@ export const PanelTabs = ({ panel }: { panel: string }) => {
   const { mutate: reloadPanelTab } = useReloadPanelTab();
   const { mutate: promotePendingTab } = usePromotePendingTab();
   const tabContainerRef = useRef<HTMLDivElement>(null);
-  const tabsDropdownRef = useRef<HTMLDivElement>(null);
   const { bottomPanelRef, closeBottomPanel } = usePanelStore();
-
   const [showTabsDropdown, setShowTabsDropdown] = useState(false);
-
-  // Close dropdown on outside click
-  useEffect(() => {
-    if (!showTabsDropdown) return;
-    const handler = (e: MouseEvent) => {
-      if (tabsDropdownRef.current && !tabsDropdownRef.current.contains(e.target as Node))
-        setShowTabsDropdown(false);
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [showTabsDropdown]);
 
   // Drag and drop state
   const [draggedTabId, setDraggedTabId] = useState<string | null>(null);
@@ -758,43 +710,61 @@ export const PanelTabs = ({ panel }: { panel: string }) => {
         <div className="flex-1 border-b border-border h-full"></div>
       </div>
 
-      {/* All-tabs dropdown — shows every tab regardless of scroll position */}
+      {/* "All open tabs" switcher — lists every tab regardless of scroll position.
+          Non-modal so opening a tab's ⋯ menu dismisses it (and vice versa). */}
       {tabs?.tabs?.length > 0 && (
-        <div ref={tabsDropdownRef} className="flex-shrink-0 border-b border-l border-border flex items-center">
-          <Tip label={<span className="flex items-center gap-2"><span>All Tabs</span></span>} side="bottom">
-            <button
-              className="h-full px-2 flex items-center text-comment hover:bg-active hover:text-text transition-colors"
-              onClick={() => setShowTabsDropdown((v) => !v)}
-            >
-              <ChevronDown size={12} className={cn("transition-transform", showTabsDropdown && "rotate-180")} />
-            </button>
-          </Tip>
-          {showTabsDropdown && (
-            <div className="absolute right-0 top-full mt-0.5 w-72 bg-panel border border-border rounded-lg shadow-xl z-[100] py-1 overflow-y-auto max-h-96">
-              {tabs.tabs.map((tab: Tab) => {
-                const isActive = tab.id === tabs?.activeTabId;
-                const hasUnsaved = !hideUnsavedIndicator && tab.type === "document" && !!useEditorStore.getState().unsaved[tab.id];
-                return (
-                  <div
-                    key={tab.id}
-                    className={cn(
-                      "flex items-center gap-2.5 px-3 py-1.5 cursor-pointer text-sm transition-colors",
-                      isActive ? "bg-active text-text" : "text-comment hover:bg-active/60 hover:text-text"
-                    )}
-                    onClick={() => {
-                      activateTab({ panelId: panel, tabId: tab.id });
-                      setShowTabsDropdown(false);
-                    }}
-                  >
-                    <span className="flex-shrink-0 opacity-70">{getTabIcon(tab)}</span>
-                    <span className="flex-1 truncate font-mono text-xs">{getTabDisplayTitle(tab)}</span>
-                    {hasUnsaved && <div className="w-1.5 h-1.5 rounded-full bg-accent flex-shrink-0" />}
-                    {isActive && <div className="w-1.5 h-1.5 rounded-full bg-accent flex-shrink-0" />}
-                  </div>
-                );
-              })}
-            </div>
-          )}
+        <div className="flex-shrink-0 border-b border-l border-border flex items-center">
+          <DropdownMenu.Root open={showTabsDropdown} onOpenChange={setShowTabsDropdown} modal={false}>
+            <Tip label="All open tabs" side="bottom" align="end">
+              <DropdownMenu.Trigger asChild>
+                <button
+                  type="button"
+                  aria-label={`All open tabs (${tabs.tabs.length})`}
+                  className={cn(
+                    "h-full px-2 flex items-center gap-1 text-xs text-comment hover:bg-active hover:text-text transition-colors",
+                    showTabsDropdown && "bg-active text-text"
+                  )}
+                >
+                  <span className="tabular-nums">{tabs.tabs.length}</span>
+                  <ChevronDown size={12} className={cn("transition-transform", showTabsDropdown && "rotate-180")} />
+                </button>
+              </DropdownMenu.Trigger>
+            </Tip>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content
+                side="bottom"
+                align="end"
+                sideOffset={2}
+                collisionPadding={8}
+                className="w-72 bg-panel border border-border rounded-lg shadow-xl z-[100] py-1 overflow-y-auto max-h-96"
+              >
+                <DropdownMenu.Label className="px-3 pt-1 pb-1.5 text-[11px] uppercase tracking-wide text-comment">
+                  Open tabs ({tabs.tabs.length})
+                </DropdownMenu.Label>
+                {tabs.tabs.map((tab: Tab) => {
+                  const isActive = tab.id === tabs?.activeTabId;
+                  const hasUnsaved = !hideUnsavedIndicator && tab.type === "document" && !!useEditorStore.getState().unsaved[tab.id];
+                  return (
+                    <DropdownMenu.Item
+                      key={tab.id}
+                      className={cn(
+                        "flex items-center gap-2.5 px-3 py-1.5 cursor-pointer text-sm select-none focus:outline-none data-[highlighted]:bg-active/60 data-[highlighted]:text-text",
+                        isActive ? "bg-active text-text" : "text-comment"
+                      )}
+                      onSelect={() => activateTab({ panelId: panel, tabId: tab.id })}
+                    >
+                      <span className="w-3.5 flex-shrink-0 flex items-center justify-center">
+                        {isActive && <Check size={14} className="text-accent" aria-label="Active tab" />}
+                      </span>
+                      <span className="flex-shrink-0 opacity-70">{getTabIcon(tab)}</span>
+                      <span className={cn("flex-1 truncate font-mono text-xs", tab.pending && "italic")}>{getTabDisplayTitle(tab)}</span>
+                      {hasUnsaved && <span className="w-1.5 h-1.5 rounded-full bg-accent flex-shrink-0" aria-label="Unsaved changes" />}
+                    </DropdownMenu.Item>
+                  );
+                })}
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
         </div>
       )}
     </div>
