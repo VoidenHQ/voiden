@@ -1,7 +1,8 @@
 /**
  * Pipeline hooks for voiden-history (core feature).
  *
- * pre-processing  (priority 50): captures the active tab's file path and project path.
+ * pre-processing  (priority 50): captures the active tab's file path and project path,
+ *   and starts looking up the commit the file is at while the request is in flight.
  * post-processing (priority 50): asks the adapter registry which plugin owns this
  *   request, delegates entry building to it, then persists the result.
  *   Falls back to inline REST-API logic if no adapter is registered yet.
@@ -11,20 +12,55 @@ import { FileAttachmentMeta, HistoryEntry, HistoryGitInfo } from './types';
 import { useHistoryStore } from './historyStore';
 import { appendToHistory } from './historyManager';
 import { historyAdapterRegistry } from './adapterRegistry';
+import { captureFileRevision } from './fileRevision';
 import { stringifyJsonSafe } from '@/core/request-engine/parseJsonSafe';
 
 /** Cached between pre-processing and post-processing within a single request */
 let cachedFilePath: string | null = null;
 let cachedProjectPath: string | null = null;
-let cachedGitPreset: HistoryGitInfo | null = null;
+let cachedGitLookup: Promise<HistoryGitInfo | undefined> | null = null;
 
-/** The file's version: set on the editor for an old version, otherwise looked up from git. */
-async function lookupGit(preset: HistoryGitInfo | null, filePath: string): Promise<HistoryGitInfo | null> {
-  if (preset?.commit) return preset;
+/**
+ * Socket protocols (wss/ws/grpc/grpcs) save their own history via saveSessionToHistory
+ * when the session ends, so the pipeline saves no entry for them.
+ */
+const savesOwnHistory = (protocolType: unknown): boolean =>
+  protocolType === 'wss' || protocolType === 'ws' || protocolType === 'grpc' || protocolType === 'grpcs';
+
+/**
+ * The file's version: set on the editor for an old version, otherwise looked up from git.
+ * Git is only asked when history is on, since the entry is the only thing that uses it.
+ */
+async function lookupGit(editorStorage: any, filePath: string): Promise<HistoryGitInfo | undefined> {
   try {
-    return (await (window as any).electron?.git?.fileRevision?.(filePath)) ?? null;
+    const preset: HistoryGitInfo | undefined = editorStorage?.gitRevision;
+    if (preset?.commit) return preset;
+    const settings = await (window as any).electron?.userSettings?.get();
+    return settings?.history?.enabled ? await captureFileRevision(filePath, editorStorage?.tabId) : undefined;
   } catch {
-    return null;
+    return undefined;
+  }
+}
+
+/** How long saving an entry waits for a git lookup that is still running once the response is in. */
+export const GIT_LOOKUP_GRACE_MS = 1000;
+
+/**
+ * The response is shown only after post-processing, so a slow git (a first lookup in a large
+ * repository) must not hold it up: past the grace period the entry is saved without the commit.
+ */
+async function settleGitLookup(
+  lookup: Promise<HistoryGitInfo | undefined> | null,
+): Promise<HistoryGitInfo | undefined> {
+  if (!lookup) return undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const grace = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), GIT_LOOKUP_GRACE_MS);
+  });
+  try {
+    return await Promise.race([lookup, grace]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -53,7 +89,7 @@ export function initHistoryContext(
 export async function preProcessingHistoryHook(_context: any): Promise<void> {
   cachedFilePath = null;
   cachedProjectPath = null;
-  cachedGitPreset = null;
+  cachedGitLookup = null;
 
   try {
     // editor.storage.source is set when the editor mounts and is always
@@ -61,8 +97,12 @@ export async function preProcessingHistoryHook(_context: any): Promise<void> {
     // onRequestBuilt callback that fires *after* pre-processing completes.
     const source: string | null = _context?.editor?.storage?.source ?? null;
     cachedFilePath = source;
-    // An old version opened from Commit History says which commit it is (#641).
-    cachedGitPreset = _context?.editor?.storage?.gitRevision ?? null;
+    // Started now, not after the response: git runs alongside the request, and edits made
+    // while a slow request is in flight don't count as this run's changes. An old version
+    // opened from Commit History says which commit it is (#641).
+    if (source && !savesOwnHistory(_context?.requestState?.protocolType)) {
+      cachedGitLookup = lookupGit(_context?.editor?.storage, source);
+    }
 
     if (getProjectPathFn) {
       cachedProjectPath = await getProjectPathFn();
@@ -82,11 +122,11 @@ export async function preProcessingHistoryHook(_context: any): Promise<void> {
 export async function postProcessingHistoryHook(context: any): Promise<void> {
   const filePath = cachedFilePath;
   const projectPath = cachedProjectPath;
-  const gitPreset = cachedGitPreset;
+  const gitLookup = cachedGitLookup;
 
   cachedFilePath = null;
   cachedProjectPath = null;
-  cachedGitPreset = null;
+  cachedGitLookup = null;
 
   // Unsaved tabs have no file path yet — still record them (under an empty path)
   // so every executed request shows up in global history.
@@ -95,10 +135,8 @@ export async function postProcessingHistoryHook(context: any): Promise<void> {
   const { requestState, responseState } = context;
   if (!requestState || !responseState) return;
 
-  // Socket protocols (wss/ws/grpc/grpcs) save their own history via saveSessionToHistory
-  // when the session ends — skip the REST pipeline entry to avoid duplicates.
-  const proto = requestState.protocolType;
-  if (proto === 'wss' || proto === 'ws' || proto === 'grpc' || proto === 'grpcs') return;
+  // Skip the REST pipeline entry for socket protocols to avoid duplicates.
+  if (savesOwnHistory(requestState.protocolType)) return;
 
   try {
     // Respect user settings — history is opt-in (disabled unless explicitly enabled)
@@ -131,8 +169,7 @@ export async function postProcessingHistoryHook(context: any): Promise<void> {
       entry = await buildFallbackEntry(requestState, responseState, projectPath);
     }
 
-    // Unsaved tabs have no file to look up in git; an old-version preset still applies.
-    const git = filePath ? await lookupGit(gitPreset, filePath) : gitPreset;
+    const git = await settleGitLookup(gitLookup);
     if (git) entry.git = git;
 
     const updated = await appendToHistory(projectPath, filePath ?? '', entry, retentionDays);

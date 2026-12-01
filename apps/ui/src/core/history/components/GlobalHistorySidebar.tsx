@@ -984,7 +984,7 @@ export const GlobalHistorySidebar: React.FC = () => {
           <Search size={11} className="absolute left-2 top-1/2 -translate-y-1/2 text-comment/70 pointer-events-none" />
           <input
             type="text"
-            placeholder="Search URL, method, file…"
+            placeholder="Search URL, method, file, commit…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onClick={(e) => e.stopPropagation()}

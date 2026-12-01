@@ -71,7 +71,9 @@ export interface HistoryGitInfo {
   /** Full hash of the last commit that touched the file */
   commit: string;
   shortHash: string;
-  /** The file had uncommitted changes when it ran */
+  /** First line of that commit's message; absent on old-version runs and older entries */
+  subject?: string;
+  /** The file had uncommitted or unsaved changes when it ran, so the request may differ from the commit */
   dirty: boolean;
   /** Sent from an old version opened from Commit History, not from the current file */
   oldVersion?: boolean;

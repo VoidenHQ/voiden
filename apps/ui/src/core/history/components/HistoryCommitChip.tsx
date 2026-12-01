@@ -9,7 +9,15 @@ export const HistoryCommitChip = ({ git }: { git?: HistoryGitInfo }) => {
     ? `Sent from the old version of this file at ${git.shortHash}`
     : `File was at ${git.shortHash}${git.dirty ? ', with uncommitted changes' : ''}`;
   return (
-    <Tip label={label} side="top">
+    <Tip
+      side="top"
+      label={
+        <span className="flex flex-col gap-0.5 max-w-[280px]">
+          <span>{label}</span>
+          {git.subject && <span className="text-text truncate">{git.subject}</span>}
+        </span>
+      }
+    >
       <span
         className={`flex items-center gap-0.5 px-1 py-0.5 rounded text-[9px] font-mono border cursor-default ${
           git.oldVersion ? 'bg-accent/15 text-accent border-accent/30' : 'bg-muted/40 text-comment border-border'
