@@ -62,12 +62,6 @@ export interface RestApiRequestState {
   bodyParams?: Array<{ key: string; value: string | File; type?: string; enabled?: boolean; omitIfUnresolved?: boolean }>
   binary?: File | string | string[]
   authProfile?: string
-  /**
-   * The request's auth block. Bearer, basic, API key and OAuth are already in `headers` and
-   * `queryParams` by the time a request is sent; only AWS Signature, Hawk, Digest and NTLM are
-   * applied from here, by executeSecureRequest.
-   */
-  auth?: { enabled?: boolean; type: string; config: Record<string, any> }
   preRequestResult?: any
   metadata?: Record<string, any>
   /** Protocol hint set by parser plugins: 'rest' | 'graphql' | 'grpc' | 'ws' | 'mcp' */

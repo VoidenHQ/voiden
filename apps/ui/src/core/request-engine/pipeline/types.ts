@@ -127,11 +127,6 @@ export interface RestApiRequestState {
   // Auth profile reference (not the actual credentials)
   authProfile?: string;
 
-  // The auth block, for the types the main process applies once the request is final:
-  // AWS Signature, Hawk, Digest and NTLM. Bearer, basic, API key and OAuth are already in
-  // `headers` / `queryParams` by the time the request is built.
-  auth?: { enabled?: boolean; type: string; config: Record<string, any> };
-
   // Pre-request script result (if any)
   preRequestResult?: any;
 
@@ -192,8 +187,6 @@ export interface RestApiResponseState {
       host: string;
       port: number;
     };
-    /** Name of the mTLS client certificate profile used, if any. */
-    clientCertificate?: string;
   };
 
   // Metadata

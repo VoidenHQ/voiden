@@ -161,15 +161,6 @@ async function getHeaders(headers: any[], auth?: any, requestFilePath?: string):
 }
 
 /**
- * Auth types the main process applies, because they sign or answer the request as it is finally
- * sent (see executeSecureRequest). Everything else is merged into headers/queryParams here.
- */
-const MAIN_PROCESS_AUTH_TYPES = ["aws-signature", "hawk", "digest-auth", "ntlm"];
-function isMainProcessAuth(auth: any): boolean {
-  return !!auth && auth.enabled !== false && MAIN_PROCESS_AUTH_TYPES.includes(auth.type);
-}
-
-/**
  * Convert Request object to RestApiRequestState
  * Merges auth into headers/queryParams
  */
@@ -244,17 +235,10 @@ async function convertToRestApiRequestState(data: Request, requestFilePath?: str
       omitIfUnresolved: p.omitIfUnresolved === true,
     })),
     binary: data.binary,
-    ...(isMainProcessAuth(data.auth) ? { auth: data.auth as any } : {}),
     authProfile: undefined, // TODO: Auth profile reference
     preRequestResult: data.preRequestResult,
     metadata: {
       ...(data.options?.follow_redirects === 'false' ? { follow_redirects: false } : {}),
-      ...(data.options?.client_certificate?.trim() ? { client_certificate: data.options.client_certificate.trim() } : {}),
-      // Per-request TLS override: only an explicit true/false counts; anything
-      // else (empty cell, typo) falls back to the app-wide setting.
-      ...(['true', 'false'].includes(data.options?.disable_tls_verification?.trim().toLowerCase() ?? '')
-        ? { disable_tls_verification: data.options!.disable_tls_verification.trim().toLowerCase() === 'true' }
-        : {}),
     },
   };
 
