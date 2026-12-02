@@ -5,6 +5,7 @@ import { isValidRegex } from "@/core/file-system/components/RegexHighlightOverla
 export const NoGlobalSearchContext = createContext(false);
 import { defaultKeymap, toggleComment, } from "@codemirror/commands";
 import { tabAcceptsCompletion } from "../extensions/tabAcceptsCompletion";
+import { readOnlyTooltip } from "../extensions/readOnlyTooltip";
 import {
   SearchQuery,
   setSearchQuery,
@@ -380,6 +381,8 @@ export const CodeEditor = ({
       // Disable selection matching for large content or read-only editors (response panel).
       // In read-only mode it's distracting — highlighting only makes sense when searching.
       ...(isLargeContent || effectiveReadOnly ? [] : [highlightSelectionMatches()]),
+      // Explain blocked edits in read-only editors (response panel), like VS Code
+      ...(effectiveReadOnly ? [readOnlyTooltip] : []),
       EditorView.theme({
         "&": {
           "--editor-selection": "rgba(255, 99, 132, 0.6)",

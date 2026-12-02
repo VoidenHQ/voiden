@@ -11,6 +11,7 @@ import { GETTING_STARTED_STEPS, STEP_TIPS, finishTour, nextTip, requestTip, step
 const TIP_WIDTH = 260;
 const GAP = 12;
 const PAD = 4;
+const RING = 2;
 
 type Rect = { top: number; left: number; right: number; bottom: number };
 type Arrow = "up" | "down" | "left" | "right" | "none";
@@ -294,7 +295,13 @@ export function CoachTips({ docOpen, activeTabType, activeTabTitle }: { docOpen:
   // (whose file holds the steps), the environment picker, Source Control or the checklist.
   const ring =
     !tipDone && layout.spot && !(stepById(shown).target === "envEditor" && envEditorOpen)
-      ? { top: layout.spot.top - PAD, left: layout.spot.left - PAD, right: layout.spot.right + PAD, bottom: layout.spot.bottom + PAD }
+      ? {
+          // Keep the ring (2px, drawn outside the box) inside the window so targets at the edge, like the env picker, are not cut off.
+          top: Math.max(RING, layout.spot.top - PAD),
+          left: Math.max(RING, layout.spot.left - PAD),
+          right: Math.min(window.innerWidth - RING, layout.spot.right + PAD),
+          bottom: Math.min(window.innerHeight - RING, layout.spot.bottom + PAD),
+        }
       : null;
 
   return (
