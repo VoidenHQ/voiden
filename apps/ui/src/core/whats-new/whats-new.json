@@ -1,6 +1,32 @@
 {
   "releases": [
     {
+      "version": "2.5.0-beta.2",
+      "date": "December 2026",
+      "whatsnew": [
+        {
+          "icon": "⏪",
+          "title": "Run Old Versions of a Request",
+          "description": "Open a commit in Commit History and run the .void file exactly as it was then, against today's API. Pick one request or all of them, and compare the old responses with the current file side by side."
+        },
+        {
+          "icon": "🔑",
+          "title": "More Auth Types",
+          "description": "Sign requests with AWS Signature V4, Hawk, Digest or NTLM, so you can call AWS services and enterprise APIs without hand-building headers."
+        },
+        {
+          "icon": "🕒",
+          "title": "History Knows the Commit",
+          "description": "Each history entry shows which commit its request file was at, so you can tell which version of a request produced a response."
+        },
+        {
+          "icon": "🗂️",
+          "title": "Tab Actions and Fixes",
+          "description": "A ⋯ menu on every tab, a clearer list of all open tabs, Global History that records unsaved tabs, and smoother loading of large files."
+        }
+      ]
+    },
+    {
       "version": "2.5.0-beta.1",
       "date": "November 2026",
       "whatsnew": [
