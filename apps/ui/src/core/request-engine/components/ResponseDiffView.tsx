@@ -115,7 +115,30 @@ const runOrigin = (r: ResponseRun) =>
         ? `current file · ${relTime(r.timestamp)}`
         : relTime(r.timestamp);
 
-const runLabel = (r: ResponseRun) => `#${r.id} · ${r.method ? `${r.method} ` : ""}${r.status ?? "—"} · ${runOrigin(r)}`;
+const fmtExactMs = (ms?: number) =>
+  ms === undefined || ms < 0 ? "—" : `${Math.round(ms).toLocaleString()} ms${ms >= 1000 ? ` (${(ms / 1000).toFixed(2)} s)` : ""}`;
+
+/** Everything about a run, untruncated: shown on hover where the picker has to shorten it. */
+function RunDetails({ run }: { run: ResponseRun }) {
+  const row = (k: string, v: ReactNode) => (
+    <div className="flex gap-2">
+      <span className="w-16 flex-shrink-0 text-comment">{k}</span>
+      <span className="text-text break-all">{v}</span>
+    </div>
+  );
+  return (
+    <div className="flex flex-col gap-0.5 max-w-sm font-sans">
+      {row("Run", `#${run.id}`)}
+      {row("Status", `${run.method ? `${run.method} ` : ""}${run.status ?? "—"}${run.statusMessage ? ` ${run.statusMessage}` : ""}`)}
+      {row("Source", run.source === "file" ? "Saved in file" : run.commit ? `Old version @${run.commit}` : run.current ? "Current file" : "Live run")}
+      {row("Executed", run.source === "file" ? "—" : `${new Date(run.timestamp).toLocaleString()} (${relTime(run.timestamp)})`)}
+      {row("Duration", fmtExactMs(run.elapsedMs))}
+      {run.url && row("URL", <span className="font-mono">{run.url}</span>)}
+    </div>
+  );
+}
+
+const runLabel = (r: ResponseRun) =>`#${r.id} · ${r.method ? `${r.method} ` : ""}${r.status ?? "—"} · ${runOrigin(r)}`;
 
 // ─── Small pieces ────────────────────────────────────────────────────────────
 
@@ -458,7 +481,15 @@ function RunPicker({ side, run, runs, other, onPick }: { side: "a" | "b"; run: R
   const [open, setOpen] = useState(false);
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
-      <Tip label={side === "a" ? "Base run: what it was" : "Compared run: what it is now"} side="bottom">
+      <Tip
+        label={
+          <div className="flex flex-col gap-1">
+            <span className="text-text">{side === "a" ? "Base run: what it was" : "Compared run: what it is now"}</span>
+            <RunDetails run={run} />
+          </div>
+        }
+        side="bottom"
+      >
         <Popover.Trigger asChild>
           <button
             type="button"
@@ -476,7 +507,7 @@ function RunPicker({ side, run, runs, other, onPick }: { side: "a" | "b"; run: R
         </Popover.Trigger>
       </Tip>
       <Popover.Portal>
-        <Popover.Content align="start" sideOffset={4} className={cn(POPOVER, "w-80 max-h-80 overflow-y-auto")}>
+        <Popover.Content align="start" sideOffset={4} className={cn(POPOVER, "w-[26rem] max-w-[90vw] max-h-80 overflow-y-auto")}>
           <div className="px-2 pt-1 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-comment">
             {side === "a" ? "Compare from" : "Compare to"}
           </div>
@@ -484,8 +515,8 @@ function RunPicker({ side, run, runs, other, onPick }: { side: "a" | "b"; run: R
             const isOther = r.id === otherId;
             const selected = r.id === run.id;
             return (
+              <Tip key={r.id} label={<RunDetails run={r} />} side="right" portal>
               <button
-                key={r.id}
                 type="button"
                 disabled={isOther}
                 className={cn(MENU_ITEM, "font-mono", selected && "bg-active", isOther && "opacity-50 cursor-not-allowed hover:bg-transparent")}
@@ -499,16 +530,17 @@ function RunPicker({ side, run, runs, other, onPick }: { side: "a" | "b"; run: R
                   #{r.id} · {runOrigin(r)}
                 </span>
                 {!isOther && !sameEndpoint(r, other) && (
-                  <Tip label={<span className="font-mono break-all">{endpointOf(r)}</span>} side="right">
+                  <Tip label={<span className="font-mono break-all">{endpointOf(r)}</span>} side="right" portal>
                     <span className={cn(PILL, "font-sans font-normal text-vcs-modified", ROW_BG.changed)}>other endpoint</span>
                   </Tip>
                 )}
                 {isOther ? (
                   <span className={cn("text-[10px] font-bold px-1 rounded", SIDE_STYLE[side === "a" ? "b" : "a"])}>{side === "a" ? "B" : "A"}</span>
                 ) : (
-                  <span className="text-comment text-[11px] tabular-nums">{fmtMs(r.elapsedMs)}</span>
+                  <span className="flex-shrink-0 whitespace-nowrap text-comment text-[11px] tabular-nums">{fmtMs(r.elapsedMs)}</span>
                 )}
               </button>
+              </Tip>
             );
           })}
         </Popover.Content>

@@ -20,7 +20,7 @@ import { getSectionLabelAndColorByIndex } from "@/core/editors/voiden/extensions
 import { useEditorEnhancementStore } from "@/plugins";
 import { requestOrchestrator, NotARequestError } from "@/core/request-engine/requestOrchestrator";
 import { useResponseStore } from "@/core/request-engine/stores/responseStore";
-import { runKey, sectionIdAt, useResponseRunsStore } from "@/core/request-engine/stores/responseRunsStore";
+import { fallbackSectionId, runKey, sectionIdAt, useResponseRunsStore } from "@/core/request-engine/stores/responseRunsStore";
 import { mapErrorToMessage } from "@/core/request-engine/utils/errorMessages";
 import { UnresolvedVariablesError } from "@/core/request-engine/utils/collectUnresolvedVariables";
 import { showResponsePanel } from "@/core/request-engine/utils/showResponsePanel";
@@ -86,12 +86,96 @@ async function sectionIndices(editor: Editor): Promise<number[]> {
   return Array.from({ length: count - start }, (_, i) => start + i);
 }
 
+/** One request of a .void file, for choosing which request to run. */
+export interface RequestInfo {
+  sectionIndex: number;
+  /** Same id the response runs are keyed by: separator uid, "default" or "#N" */
+  sectionId: string;
+  label?: string;
+  method?: string;
+  url?: string;
+}
+
+const textOf = (node: JSONContent | undefined): string =>
+  node ? (node.text ?? "") + (node.content ?? []).map(textOf).join("") : "";
+
+function findFirst(node: JSONContent | undefined, type: string): JSONContent | undefined {
+  if (!node) return undefined;
+  if (node.type === type) return node;
+  for (const child of node.content ?? []) {
+    const hit = findFirst(child, type);
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
+/** Looks like it builds a request (REST, GraphQL, …), not just prose. */
+const REQUEST_LIKE = /request|graphql|url|method/i;
+
+/**
+ * The requests in a doc, indexed the same way the run loop counts sections. A linked-file
+ * section has no uid of its own here, so it falls back to "#N" like the runs store does.
+ */
+export async function listRequests(doc: JSONContent): Promise<RequestInfo[]> {
+  let expanded = doc;
+  if (doc.content?.some((n) => n.type === "linkedFile")) {
+    try {
+      expanded = (await expandLinkedFilesInDoc(doc as any, getSchema(extensions()))) as JSONContent;
+    } catch (error) {
+      console.warn("[runAtCommit] Could not expand linked files while listing requests", error);
+    }
+  }
+  const sections: JSONContent[][] = [[]];
+  const uids: (string | undefined)[] = [undefined];
+  const labels: (string | undefined)[] = [undefined];
+  for (const node of expanded.content ?? []) {
+    if (node.type === "request-separator") {
+      sections.push([]);
+      uids.push((node.attrs?.uid as string) || undefined);
+      labels.push((node.attrs?.label as string) || undefined);
+    } else {
+      sections[sections.length - 1].push(node);
+    }
+  }
+  const out: RequestInfo[] = [];
+  sections.forEach((nodes, i) => {
+    let requestLike = false;
+    nodes.forEach((n) => walk(n, (t) => { if (REQUEST_LIKE.test(t)) requestLike = true; }));
+    if (!requestLike) return;
+    const root: JSONContent = { type: "doc", content: nodes };
+    const methodNode = findFirst(root, "method");
+    const method = (methodNode && (textOf(methodNode).trim() || (methodNode.attrs?.method as string))) || undefined;
+    const url = textOf(findFirst(root, "url")).trim() || undefined;
+    out.push({ sectionIndex: i, sectionId: i === 0 ? fallbackSectionId(0) : uids[i] ?? fallbackSectionId(i), label: labels[i], method, url });
+  });
+  return out;
+}
+
+/** The same request in another version of the file: by uid, else by name, else none. */
+export function matchRequest(wanted: RequestInfo, candidates: RequestInfo[]): RequestInfo | undefined {
+  const byId = candidates.find((c) => c.sectionId === wanted.sectionId && !c.sectionId.startsWith("#"));
+  if (byId) return byId;
+  if (wanted.label) {
+    const byLabel = candidates.filter((c) => c.label === wanted.label);
+    if (byLabel.length === 1) return byLabel[0];
+  }
+  // Neither has a stable id (e.g. a file with a single request): fall back to the position.
+  if (wanted.sectionId.startsWith("#") || wanted.sectionId === fallbackSectionId(0)) {
+    return candidates.find((c) => c.sectionIndex === wanted.sectionIndex);
+  }
+  return undefined;
+}
+
 interface RunOptions {
   environment?: Record<string, string>;
   signal: AbortSignal;
   queryClient: QueryClient;
   /** Run the current file (saved on disk) in the old version's tab, for Compare */
   asCurrent?: boolean;
+  /** Run only the request at this section index instead of every request */
+  onlySection?: number;
+  /** Record this run under this section id (the old version's id for the same request) */
+  recordAs?: { sectionIndex: number; sectionId: string };
 }
 
 /**
@@ -102,7 +186,7 @@ interface RunOptions {
 export async function runVoidAtCommit(
   target: CommitRunTarget,
   doc: JSONContent,
-  { environment, signal, queryClient, asCurrent = false }: RunOptions,
+  { environment, signal, queryClient, asCurrent = false, onlySection, recordAs }: RunOptions,
 ): Promise<number[]> {
   const { tabId, filePath, commit, shortHash } = target;
 
@@ -143,12 +227,13 @@ export async function runVoidAtCommit(
   };
 
   try {
-    const indices = await sectionIndices(editor);
+    const all = await sectionIndices(editor);
+    const indices = onlySection === undefined ? all : all.filter((i) => i === onlySection);
     useResponseStore.getState().setLoading(true, tabId);
     for (const sectionIndex of indices) {
       if (signal.aborted) break;
       currentSection = sectionIndex;
-      const sectionId = sectionIdAt(editor.state.doc, sectionIndex);
+      const sectionId = recordAs?.sectionId ?? sectionIdAt(editor.state.doc, sectionIndex);
       runs.noteSection(tabId, sectionIndex, sectionId);
       // The current file's saved runs of this request, for Compare. Done before sending so
       // the old version's response is the newest run when it lands.
@@ -186,9 +271,11 @@ export async function runVoidAtCommit(
 export async function runAndCompareWithCurrent(
   target: CommitRunTarget,
   oldDoc: JSONContent,
-  opts: Omit<RunOptions, "asCurrent">,
-): Promise<{ oldSent: number; currentSent: number; currentProblem: CurrentFileProblem | null }> {
-  const oldSections = await runVoidAtCommit(target, oldDoc, opts);
+  opts: Omit<RunOptions, "asCurrent" | "onlySection" | "recordAs">,
+  /** Only this request of the old version, compared with the same request in the current file */
+  request?: RequestInfo,
+): Promise<{ oldSent: number; currentSent: number; currentProblem: CurrentFileProblem | null; notInCurrent?: boolean }> {
+  const oldSections = await runVoidAtCommit(target, oldDoc, { ...opts, onlySection: request?.sectionIndex });
   if (opts.signal.aborted) return { oldSent: oldSections.length, currentSent: 0, currentProblem: null };
 
   const loaded = await loadCurrentFile(target.filePath);
@@ -197,15 +284,39 @@ export async function runAndCompareWithCurrent(
     return { oldSent: oldSections.length, currentSent: 0, currentProblem: loaded.problem };
   }
 
+  let match: RequestInfo | undefined;
+  if (request) {
+    match = matchRequest(request, await listRequests(loaded.doc));
+    if (!match) return { oldSent: oldSections.length, currentSent: 0, currentProblem: null, notInCurrent: true };
+  }
+
   // The response panel shows one response per section; keep the old version's there and let
   // Compare show both, by restoring them after the current file has run.
-  const before = { ...(useResponseStore.getState().responses[target.tabId] ?? {}) };
-  const currentSections = await runVoidAtCommit(target, loaded.doc, { ...opts, asCurrent: true });
-  useResponseStore.setState((s) => ({ responses: { ...s.responses, [target.tabId]: { ...(s.responses[target.tabId] ?? {}), ...before } } }));
+  const tabId = target.tabId;
+  const before = { ...(useResponseStore.getState().responses[tabId] ?? {}) };
+  const sectionIdsBefore = { ...useResponseRunsStore.getState().sectionIds };
+  const panelSection = useResponseStore.getState().currentRequestSectionIndex;
+  const currentSections = await runVoidAtCommit(target, loaded.doc, {
+    ...opts,
+    asCurrent: true,
+    onlySection: match?.sectionIndex,
+    // The same request may sit at another position (or have another uid) in the current file:
+    // record its run under the old version's id so Compare pairs them.
+    recordAs: request && match ? { sectionIndex: request.sectionIndex, sectionId: request.sectionId } : undefined,
+  });
+  if (request) {
+    // Positions in this tab belong to the old version's layout again.
+    useResponseRunsStore.setState({ sectionIds: sectionIdsBefore });
+    useResponseStore.setState((s) => ({ responses: { ...s.responses, [tabId]: before } }));
+    useResponseStore.getState().setCurrentRequestSectionIndex(panelSection ?? request.sectionIndex);
+  } else {
+    useResponseStore.setState((s) => ({ responses: { ...s.responses, [tabId]: { ...(s.responses[tabId] ?? {}), ...before } } }));
+  }
 
   const runsStore = useResponseRunsStore.getState();
-  for (const sectionIndex of oldSections.filter((i) => currentSections.includes(i))) {
-    runsStore.toggleCompare(runKey(target.tabId, sectionIndex), true);
+  const toCompare = request ? (oldSections.length && currentSections.length ? [request.sectionIndex] : []) : oldSections.filter((i) => currentSections.includes(i));
+  for (const sectionIndex of toCompare) {
+    runsStore.toggleCompare(runKey(tabId, sectionIndex), true);
   }
   return { oldSent: oldSections.length, currentSent: currentSections.length, currentProblem: null };
 }
