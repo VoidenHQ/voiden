@@ -44,6 +44,24 @@ interface TabResponse {
 }
 
 /**
+ * Per-tab batch execution progress summary for sequential "Run All" runs.
+ */
+export interface BatchExecutionProgress {
+  /** Fixed count of request-bearing sections determined before the run starts. */
+  total: number;
+  /** Number of counted requests completed so far (succeeded + failed). */
+  executed: number;
+  /** Number of requests that completed without error and without a 4xx/5xx status. */
+  succeeded: number;
+  /** Number of requests that threw an error or returned a 4xx/5xx HTTP status. */
+  failed: number;
+  /** Remaining counted requests yet to complete. */
+  pending: number;
+  /** Whether the batch run is currently in progress. */
+  isRunning: boolean;
+}
+
+/**
  * Responses are stored per tab, per section index.
  * When a request from section N completes, it's stored at responses[tabId][sectionIndex].
  * This allows all section responses to be displayed stacked in the response panel.
@@ -75,6 +93,9 @@ interface ResponseStore {
 
   /** Response body editor height per tab */
   responseBodyHeightByTab: Record<string, number>;
+
+  /** Batch execution ("Run All") progress per tab */
+  batchProgressByTab: Record<string, BatchExecutionProgress>;
 
   /** Set response content for a specific tab and section */
   setResponse: (tabId: string, doc: any, markdown: string | null) => void;
@@ -146,6 +167,18 @@ interface ResponseStore {
 
   /** Read response body editor height for a tab */
   getResponseBodyHeightForTab: (tabId: string) => number | null;
+
+  /** Initialize batch execution progress counters for a tab before Run All begins. */
+  startBatchProgress: (tabId: string, total: number) => void;
+
+  /** Record a single request completion (success or failure) for an active batch run. */
+  recordBatchRequestResult: (tabId: string, succeeded: boolean) => void;
+
+  /** Mark an active batch run as finished while keeping its summary counters visible. */
+  finishBatchProgress: (tabId: string) => void;
+
+  /** Clear batch execution progress counters for a tab. */
+  clearBatchProgress: (tabId: string) => void;
 }
 
 /**
@@ -192,6 +225,7 @@ export const useResponseStore = create<ResponseStore>()(
       responsePanelScrollByTab: {},
       responseNodeScrollByTab: {},
       responseBodyHeightByTab: {},
+      batchProgressByTab: {},
 
       setResponse: (tabId, doc, markdown) => {
         const sectionIndex = extractSectionIndex(doc);
@@ -254,11 +288,14 @@ export const useResponseStore = create<ResponseStore>()(
       clearResponse: (tabId) => set((state) => {
         const newResponses = { ...state.responses };
         delete newResponses[tabId];
-        return { responses: newResponses };
+        const newBatch = { ...state.batchProgressByTab };
+        delete newBatch[tabId];
+        return { responses: newResponses, batchProgressByTab: newBatch };
       }),
 
       clearAllResponses: () => set({
         responses: {},
+        batchProgressByTab: {},
         isLoading: false,
         currentRequestTabId: null,
         currentRequestSectionIndex: null,
@@ -270,15 +307,25 @@ export const useResponseStore = create<ResponseStore>()(
 
       setCurrentRequestSectionIndex: (index) => set({ currentRequestSectionIndex: index }),
 
-      setLoading: (loading, tabId) => set((state) => ({
-        isLoading: loading,
-        currentRequestTabId: loading ? (tabId ?? null) : null,
-        // Clear stale section responses for this tab when a new run starts,
-        // so re-running a subset of requests doesn't show leftover old sections.
-        responses: loading && tabId
-          ? { ...state.responses, [tabId]: {} }
-          : state.responses,
-      })),
+      setLoading: (loading, tabId) => set((state) => {
+        if (!loading || !tabId) {
+          return {
+            isLoading: loading,
+            currentRequestTabId: loading ? (tabId ?? null) : null,
+          };
+        }
+        // Starting a fresh single-request run clears any stale batch summary for this tab.
+        const newBatch = { ...state.batchProgressByTab };
+        delete newBatch[tabId];
+        return {
+          isLoading: true,
+          currentRequestTabId: tabId,
+          // Clear stale section responses for this tab when a new run starts,
+          // so re-running a subset of requests doesn't show leftover old sections.
+          responses: { ...state.responses, [tabId]: {} },
+          batchProgressByTab: newBatch,
+        };
+      }),
 
       setError: (tabId, error, meta) => {
         if (!tabId) {
@@ -369,6 +416,69 @@ export const useResponseStore = create<ResponseStore>()(
         const state = get();
         return state.responseBodyHeightByTab[tabId] ?? null;
       },
+
+      startBatchProgress: (tabId, total) =>
+        set((state) => {
+          const safeTotal = Math.max(0, total);
+          return {
+            batchProgressByTab: {
+              ...state.batchProgressByTab,
+              [tabId]: {
+                total: safeTotal,
+                executed: 0,
+                succeeded: 0,
+                failed: 0,
+                pending: safeTotal,
+                isRunning: true,
+              },
+            },
+          };
+        }),
+
+      recordBatchRequestResult: (tabId, succeeded) =>
+        set((state) => {
+          const current = state.batchProgressByTab[tabId];
+          if (!current) return state;
+          const nextExecuted = Math.min(current.total, current.executed + 1);
+          const nextSucceeded = current.succeeded + (succeeded ? 1 : 0);
+          const nextFailed = current.failed + (succeeded ? 0 : 1);
+          const nextPending = Math.max(0, current.total - nextExecuted);
+          return {
+            batchProgressByTab: {
+              ...state.batchProgressByTab,
+              [tabId]: {
+                ...current,
+                executed: nextExecuted,
+                succeeded: nextSucceeded,
+                failed: nextFailed,
+                pending: nextPending,
+              },
+            },
+          };
+        }),
+
+      finishBatchProgress: (tabId) =>
+        set((state) => {
+          const current = state.batchProgressByTab[tabId];
+          if (!current || !current.isRunning) return state;
+          return {
+            batchProgressByTab: {
+              ...state.batchProgressByTab,
+              [tabId]: {
+                ...current,
+                isRunning: false,
+              },
+            },
+          };
+        }),
+
+      clearBatchProgress: (tabId) =>
+        set((state) => {
+          if (!state.batchProgressByTab[tabId]) return state;
+          const next = { ...state.batchProgressByTab };
+          delete next[tabId];
+          return { batchProgressByTab: next };
+        }),
     }),
     {
       name: "response-store-v3",
