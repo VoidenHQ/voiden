@@ -16,6 +16,8 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { createServer as createHttpServer } from 'node:http'
 import { loadEnabledPlugins } from './plugins/loader.js'
 import { exportToCsv } from './report/csv.js'
+import { exportToJunit } from './report/junit.js'
+import { exportToHtml } from './report/html.js'
 import { sendMailReport } from './report/mail.js'
 import { getCorePlugins, findPlugin, hasCoreRunner } from './plugins/registry.js'
 import { downloadCoreRunner } from './plugins/loader.js'
@@ -402,6 +404,8 @@ program
   .option('--no-cookies', 'Do not store cookies from responses or send stored ones')
   .option('--output-json <file>', 'Write the full result object to a JSON file — pass to the next CLI, script, or tool')
   .option('--csv <path>', 'Export full report (request + response headers, bodies, assertions) to a CSV file')
+  .option('--junit <path>', 'Export a JUnit XML report (one suite per file; no headers or bodies) for CI test dashboards')
+  .option('--html <path>', 'Export a standalone HTML report (same layout as the email report, includes headers and bodies) to a file')
   .option('--mail', 'Send HTML report to address specified in VOIDEN_MAIL_TO env')
   .option('--mail-to <address>', 'Send HTML report to this email address')
   .option('--mail-from <address>', 'Sender address for the report email')
@@ -647,6 +651,27 @@ program
       }
     }
 
+    // ── JUnit XML export ──────────────────────────────────────────────────────
+    // Success lines are suppressed under --json so stdout stays machine-readable.
+    if (opts.junit) {
+      try {
+        const junitPath = exportToJunit(allResults, opts.junit)
+        if (!opts.json) console.log(chalk.green(`  ✓  JUnit report saved to ${junitPath}`))
+      } catch (err: any) {
+        console.error(chalk.red(`  ✗  Failed to write JUnit XML: ${err?.message ?? String(err)}`))
+      }
+    }
+
+    // ── HTML export ───────────────────────────────────────────────────────────
+    if (opts.html) {
+      try {
+        const htmlPath = exportToHtml(allResults, totalMs, opts.html)
+        if (!opts.json) console.log(chalk.green(`  ✓  HTML report saved to ${htmlPath}`))
+      } catch (err: any) {
+        console.error(chalk.red(`  ✗  Failed to write HTML: ${err?.message ?? String(err)}`))
+      }
+    }
+
     // ── Output JSON to file (before mail so it can be attached) ──────────────
     let savedJsonPath: string | undefined
     if (opts.outputJson) {
@@ -808,6 +833,8 @@ reportCmd
   .alias('gen')
   .option('-e, --env <path>', 'Path to .env or .yaml file for SMTP configuration')
   .option('--csv <path>', 'Export session results to a CSV file')
+  .option('--junit <path>', 'Export session results as a JUnit XML report (one suite per file; no headers or bodies)')
+  .option('--html <path>', 'Export session results as a standalone HTML report (includes headers and bodies)')
   .option('--output-json <file>', 'Write full result object to a JSON file (also attached to email if --mail is used)')
   .option('--mail', 'Send HTML report to VOIDEN_MAIL_TO (attaches --csv and/or --output-json if provided)')
   .option('--mail-to <address>', 'Send HTML report to this email address (attaches --csv and/or --output-json if provided)')
@@ -852,8 +879,8 @@ reportCmd
       }
     }
 
-    if (!opts.csv && !opts.outputJson && !mailTo) {
-      console.log(chalk.gray(`  Session has ${results.length} accumulated results. Specify --csv or --output-json to generate a report.`))
+    if (!opts.csv && !opts.junit && !opts.html && !opts.outputJson && !mailTo) {
+      console.log(chalk.gray(`  Session has ${results.length} accumulated results. Specify --csv, --junit, --html or --output-json to generate a report.`))
       return
     }
 
@@ -864,6 +891,26 @@ reportCmd
         console.log(chalk.green(`  ✓  CSV report saved to ${savedCsvPath}`))
       } catch (err: any) {
         console.error(chalk.red(`  ✗  Failed to write CSV: ${err?.message ?? String(err)}`))
+      }
+    }
+
+    if (opts.junit) {
+      try {
+        const junitPath = exportToJunit(results, opts.junit)
+        console.log(chalk.green(`  ✓  JUnit report saved to ${junitPath}`))
+      } catch (err: any) {
+        console.error(chalk.red(`  ✗  Failed to write JUnit XML: ${err?.message ?? String(err)}`))
+      }
+    }
+
+    if (opts.html) {
+      try {
+        // Session results have no wall-clock run time; sum the per-request durations.
+        const sessionMs = results.reduce((sum, r) => sum + r.result.durationMs, 0)
+        const htmlPath = exportToHtml(results, sessionMs, opts.html)
+        console.log(chalk.green(`  ✓  HTML report saved to ${htmlPath}`))
+      } catch (err: any) {
+        console.error(chalk.red(`  ✗  Failed to write HTML: ${err?.message ?? String(err)}`))
       }
     }
 
