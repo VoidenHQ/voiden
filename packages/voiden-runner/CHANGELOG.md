@@ -3,6 +3,22 @@
 All notable changes to `@voiden/runner` are documented here. This package is
 versioned and released independently of the Voiden desktop app.
 
+## Unreleased
+
+### Added
+- `run --data <file>`: data-driven runs. Every file runs once per row of a `.csv` (header row plus
+  one line per iteration) or `.json` (array of objects) data file, with the row's columns available
+  as `{{column}}` variables and as `voiden.env.get('column')` in scripts. A row's values override
+  `--env`, `--profile` and `--env-var` for that iteration; runtime variables carry over between
+  iterations as they do between files, and `--bail` also skips the iterations that haven't started.
+  Results are grouped under `Iteration n/N` headings with a passed/failed iteration count in the
+  summary; `--json`/`--output-json` add an `iteration` field per request and `summary.iterations`,
+  CSV reports get an `Iteration` column, and email reports show the iteration on each request.
+- `loadIterationData`, `parseCsvIterationData`, `parseJsonIterationData`, `summarizeIterations`,
+  `printIterationHeader` and the `RunEntry`, `IterationRow` and `IterationSummary` types are exported
+  from the library entry point, and `printRunSummary` takes an optional iteration summary, so the
+  app's bundled `voiden run --data` shares the same implementation.
+
 ## v2.3.0 - 2026-09-28
 
 ### Fixed

@@ -71,9 +71,13 @@ import {
   resolveFiles,
   loadEnabledPlugins,
   loadEnvFile,
+  loadIterationData,
+  summarizeIterations,
   printRequestResult,
   printRunSummary,
-  type RunResult,
+  printIterationHeader,
+  type IterationRow,
+  type RunEntry,
   type SelectedEnv,
 } from '@voiden/runner'
 
@@ -160,17 +164,19 @@ program
     '    voiden run ./requests/\n' +
     '    voiden run ./ --env .env.staging --bail\n' +
     '    voiden run ./ --env .voiden/env-public.yaml --environment staging\n' +
+    '    voiden run ./ --data users.csv\n' +
     '    voiden run ./ --show-req --show-res\n\n' +
     '  For CSV export, mail reports, session state, and other power-user flags, use the ' +
     'standalone @voiden/runner package instead (voiden-runner run — same engine, more options).'
   )
   .option('-e, --env <path>', 'Path to a .env or .yaml file for variable substitution')
   .option('--environment <name>', 'Scope --env to one named environment in a multi-environment YAML file (e.g. "dev") instead of merging every environment in it together')
+  .option('--data <file>', 'Run every file once per row of a .csv or .json data file, with that row\'s columns available as {{column}} variables (they override --env)')
   .option('--show-req', 'Print sent request headers and body for each request')
   .option('--show-res', 'Print response headers and body for each request')
   .option('--bail', 'Stop immediately on the first failure and exit 1')
   .option('--json', 'Output results as JSON (suppresses normal output)')
-  .action(async (paths: string[], opts: { env?: string; environment?: string; showReq?: boolean; showRes?: boolean; bail?: boolean; json?: boolean }) => {
+  .action(async (paths: string[], opts: { env?: string; environment?: string; data?: string; showReq?: boolean; showRes?: boolean; bail?: boolean; json?: boolean }) => {
     const env: Record<string, string> = Object.fromEntries(
       Object.entries(process.env).filter(([, v]) => v !== undefined) as [string, string][],
     )
@@ -190,21 +196,40 @@ program
       process.exit(2)
     }
 
+    // --data: every file runs once per row, with the row's columns layered
+    // over env — same as `voiden-runner run --data`.
+    let iterationRows: IterationRow[] | undefined
+    if (opts.data) {
+      try {
+        iterationRows = loadIterationData(resolve(opts.data))
+      } catch (err: any) {
+        console.error(`  ✗  ${err.message}`)
+        process.exit(2)
+      }
+    }
+    const iterationCount = iterationRows?.length ?? 1
+
     const activePlugins = await loadEnabledPlugins()
     const runtimeVars: Record<string, any> = {}
-    const summary: { file: string; label?: string; success: boolean; error?: string }[] = []
+    const summary: { file: string; iteration?: number; label?: string; success: boolean; error?: string }[] = []
     // Collected up front (not printed inline) so printRequestResult's
     // "[i/n]" counter reflects the real total — matches how `voiden-runner
     // run` itself prints, same shared function, same output either CLI.
-    const allResults: { file: string; result: RunResult }[] = []
+    const allResults: RunEntry[] = []
     const runStart = Date.now()
 
-    outer: for (const file of files) {
-      const { results } = await runVoidFile(file, { env, runtimeVars, activePlugins })
-      for (const { label, result } of results) {
-        summary.push({ file, label, success: result.success, error: result.error })
-        allResults.push({ file, result })
-        if (!result.success && opts.bail) break outer
+    outer: for (let iteration = 1; iteration <= iterationCount; iteration++) {
+      const row = iterationRows?.[iteration - 1]
+      const iterationEnv = row ? { ...env, ...row } : env
+      // Results only carry an iteration number when there is a data file.
+      const rowNumber = row ? iteration : undefined
+      for (const file of files) {
+        const { results } = await runVoidFile(file, { env: iterationEnv, runtimeVars, activePlugins })
+        for (const { label, result } of results) {
+          summary.push({ file, iteration: rowNumber, label, success: result.success, error: result.error })
+          allResults.push({ file, iteration: rowNumber, result })
+          if (!result.success && opts.bail) break outer
+        }
       }
     }
 
@@ -212,10 +237,13 @@ program
     if (opts.json) {
       console.log(JSON.stringify(summary, null, 2))
     } else {
-      allResults.forEach(({ file, result }, i) => {
+      allResults.forEach(({ file, iteration, result }, i) => {
+        if (iteration !== undefined && iteration !== allResults[i - 1]?.iteration) {
+          printIterationHeader(iteration, iterationCount)
+        }
         printRequestResult(result, file, i + 1, allResults.length, opts.showReq ?? false, opts.showRes ?? false, false)
       })
-      printRunSummary(allResults, Date.now() - runStart)
+      printRunSummary(allResults, Date.now() - runStart, iterationRows ? summarizeIterations(allResults) : undefined)
     }
     process.exit(failed > 0 ? 1 : 0)
   })

@@ -52,8 +52,9 @@ import {
   loadSessionResults,
   clearSession,
 } from './session.js'
-import { printRequestResult, printRunSummary } from './cliPrint.js'
-import type { RunResult } from './types.js'
+import { printRequestResult, printRunSummary, printIterationHeader } from './cliPrint.js'
+import { loadIterationData, summarizeIterations, type IterationRow, type IterationSummary } from './iterationData.js'
+import type { RunEntry } from './types.js'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Exit codes — a stable, documented contract CI pipelines can branch on.
@@ -101,11 +102,12 @@ function startSpinner(label: string): () => void {
 
 const DIVIDER = chalk.gray('─'.repeat(64))
 
-function printRunHeader(fileCount: number, pluginCount: number): void {
+function printRunHeader(fileCount: number, pluginCount: number, iterationCount?: number): void {
   console.log()
   console.log(
     chalk.bold.white('  voiden-runner') +
     chalk.gray(` · ${fileCount} file${fileCount !== 1 ? 's' : ''}`) +
+    (iterationCount !== undefined ? chalk.gray(` · ${iterationCount} iteration${iterationCount !== 1 ? 's' : ''}`) : '') +
     chalk.gray(` · ${pluginCount} plugin${pluginCount !== 1 ? 's' : ''} active`)
   )
   console.log(DIVIDER)
@@ -117,8 +119,8 @@ function printRunHeader(fileCount: number, pluginCount: number): void {
  * codes against — see the exit-codes comment above for the versioning rule.
  */
 function buildJsonReport(
-  results: Array<{ file: string; result: RunResult }>,
-  extra: { totalDurationMs?: number; activePlugins?: string[] } = {},
+  results: RunEntry[],
+  extra: { totalDurationMs?: number; activePlugins?: string[]; iterations?: IterationSummary } = {},
 ) {
   const passed = results.filter(r => r.result.success).length
   return {
@@ -129,16 +131,18 @@ function buildJsonReport(
       failed: results.length - passed,
       ...extra,
     },
-    requests: results.map(r => ({ file: r.file, ...r.result })),
+    // `iteration` is left out of the JSON when undefined (no --data file).
+    requests: results.map(({ file, iteration, result }) => ({ file, iteration, ...result })),
   }
 }
 
 function printRunSummaryJson(
-  results: Array<{ file: string; result: RunResult }>,
+  results: RunEntry[],
   totalMs: number,
   activePlugins: string[],
+  iterations?: IterationSummary,
 ): void {
-  const output = buildJsonReport(results, { totalDurationMs: totalMs, activePlugins })
+  const output = buildJsonReport(results, { totalDurationMs: totalMs, activePlugins, iterations })
   console.log(JSON.stringify(output, null, 2))
 }
 
@@ -375,7 +379,8 @@ program
     '    voiden-runner run ./requests/\n' +
     '    voiden-runner run auth.void users.void ./smoke/\n' +
     '    voiden-runner run ./ --env .env.staging --bail\n' +
-    '    voiden-runner run ./ --profile staging --environment staging.eu\n'
+    '    voiden-runner run ./ --profile staging --environment staging.eu\n' +
+    '    voiden-runner run ./ --data users.csv\n'
   )
   .option('-e, --env <path>', 'Path to one plain .env file for variable substitution — for a file outside the project\'s profile convention (e.g. a CI-provided secrets path). Mutually exclusive with --profile.')
   .option('--profile [name]', 'Use a project env profile (.voiden/env-<profile>-{public,private}.yaml, or that profile\'s legacy .env* fallback) — the same profile system the MCP select_environment tool exposes to an agent, now reachable from the command line too. Bare --profile (no name) means "default". Mutually exclusive with --env.')
@@ -384,6 +389,7 @@ program
     memo.push(val)
     return memo
   }, [])
+  .option('--data <file>', 'Run every file once per row of a .csv or .json data file, with that row\'s columns available as {{column}} variables (they override --env, --profile and --env-var)')
   .option('--show-req', 'Print sent request headers and body for each request')
   .option('--show-res', 'Print response headers and body for each request')
   .option('--bail', 'Stop immediately on first failure and exit 1 (CI fast-fail)')
@@ -457,6 +463,18 @@ program
       process.exit(EXIT_USAGE_ERROR)
     }
 
+    // --data: every file runs once per row of the data file
+    let iterationRows: IterationRow[] | undefined
+    if (opts.data) {
+      try {
+        iterationRows = loadIterationData(resolve(opts.data))
+      } catch (err: any) {
+        console.error(chalk.red(`  ✗  ${err.message}`))
+        process.exit(EXIT_USAGE_ERROR)
+      }
+    }
+    const iterationCount = iterationRows?.length ?? 1
+
     // --stop-on-failure is a CI-friendly alias for --bail
     const stopOnFailure: boolean = opts.bail || opts.stopOnFailure
 
@@ -486,7 +504,7 @@ program
 
     const runStart = Date.now()
     let anyFailed = false
-    const allResults: Array<{ file: string; result: RunResult }> = []
+    const allResults: RunEntry[] = []
 
     // In-memory runtime variables — shared across all files in this run.
     // Captured from {{$res.xxx}} runtime-variable blocks after each request.
@@ -516,54 +534,70 @@ program
         ? new FileJar(process.cwd(), cliCookieKey(opts, process.cwd()))
         : undefined
 
-    // Collect results
-    for (let i = 0; i < resolvedFiles.length; i++) {
-      const file = resolvedFiles[i]
-      const stopSpinner = opts.json ? () => {} : startSpinner(`[${i + 1}/${resolvedFiles.length}]  ${basename(file)}`)
+    // Collect results — every file once, or once per data row with --data.
+    iterations: for (let iteration = 1; iteration <= iterationCount; iteration++) {
+      const row = iterationRows?.[iteration - 1]
+      // The row's values win over every other variable source, so {{column}}
+      // always means this iteration's value. Runtime variables still carry
+      // over from one iteration to the next, as they do from file to file.
+      const iterationEnv = row ? { ...env, ...row } : env
+      // Results only carry an iteration number when there is a data file.
+      const rowNumber = row ? iteration : undefined
 
-      try {
-        // --no-session: each file is fully isolated — no vars flow from one file to another.
-        // Session mode: all files share runtimeVars so captured vars chain across files.
-        const fileVars = opts.session ? runtimeVars : {}
-        const { results } = await runVoidFile(file, {
-          env,
-          verbose: opts.verbose,
-          runtimeVars: fileVars,
-          activePlugins,
-          projectRoot: process.cwd(),
-          network: {
-            insecure: opts.insecure,
-            proxy: opts.proxy,
-            noProxy: opts.noProxy,
-          },
-          cookieJar,
-        })
-        stopSpinner()
-        for (const { result } of results) {
-          if (!result.success) anyFailed = true
-          allResults.push({ file, result })
+      for (let i = 0; i < resolvedFiles.length; i++) {
+        const file = resolvedFiles[i]
+        const progress = `[${i + 1}/${resolvedFiles.length}]  ${basename(file)}`
+        const stopSpinner = opts.json ? () => {} : startSpinner(row ? `iteration ${iteration}/${iterationCount}  ${progress}` : progress)
+
+        try {
+          // --no-session: each file is fully isolated — no vars flow from one file to another.
+          // Session mode: all files share runtimeVars so captured vars chain across files.
+          const fileVars = opts.session ? runtimeVars : {}
+          const { results } = await runVoidFile(file, {
+            env: iterationEnv,
+            verbose: opts.verbose,
+            runtimeVars: fileVars,
+            activePlugins,
+            projectRoot: process.cwd(),
+            network: {
+              insecure: opts.insecure,
+              proxy: opts.proxy,
+              noProxy: opts.noProxy,
+            },
+            cookieJar,
+          })
+          stopSpinner()
+          for (const { result } of results) {
+            if (!result.success) anyFailed = true
+            allResults.push({ file, iteration: rowNumber, result })
+          }
+        } catch (err: any) {
+          stopSpinner()
+          anyFailed = true
+          allResults.push({
+            file,
+            iteration: rowNumber,
+            result: {
+              protocol: 'unknown',
+              url: '',
+              success: false,
+              durationMs: 0,
+              error: err?.message || String(err),
+            },
+          })
         }
-      } catch (err: any) {
-        stopSpinner()
-        anyFailed = true
-        allResults.push({
-          file,
-          result: {
-            protocol: 'unknown',
-            url: '',
-            success: false,
-            durationMs: 0,
-            error: err?.message || String(err),
-          },
-        })
-      }
 
-      // --bail / --stop-on-failure: halt immediately, let shell set -e propagate
-      if (stopOnFailure && anyFailed) {
-        console.log()
-        console.log(chalk.red(`  ✗  Stopped on first failure — ${resolvedFiles.length - i - 1} file(s) skipped`))
-        console.log(chalk.gray('     (exit code 1 — shell set -e will abort the parent script)'))
-        break
+        // --bail / --stop-on-failure: halt immediately, let shell set -e propagate
+        if (stopOnFailure && anyFailed) {
+          const skippedIterations = iterationCount - iteration
+          console.log()
+          console.log(chalk.red(
+            `  ✗  Stopped on first failure — ${resolvedFiles.length - i - 1} file(s) skipped` +
+            (skippedIterations > 0 ? `, and ${skippedIterations} remaining iteration(s)` : ''),
+          ))
+          console.log(chalk.gray('     (exit code 1 — shell set -e will abort the parent script)'))
+          break iterations
+        }
       }
     }
 
@@ -585,15 +619,20 @@ program
       }
     }
 
+    const iterationSummary = iterationRows ? summarizeIterations(allResults) : undefined
+
     if (opts.json) {
-      printRunSummaryJson(allResults, totalMs, activePlugins)
+      printRunSummaryJson(allResults, totalMs, activePlugins, iterationSummary)
     } else {
-      printRunHeader(resolvedFiles.length, activePlugins.length)
+      printRunHeader(resolvedFiles.length, activePlugins.length, iterationRows?.length)
       for (let i = 0; i < allResults.length; i++) {
-        const { file, result } = allResults[i]
+        const { file, iteration, result } = allResults[i]
+        if (iteration !== undefined && iteration !== allResults[i - 1]?.iteration) {
+          printIterationHeader(iteration, iterationCount)
+        }
         printRequestResult(result, file, i + 1, allResults.length, opts.showReq ?? false, opts.showRes ?? false, opts.verbose ?? false)
       }
-      printRunSummary(allResults, totalMs)
+      printRunSummary(allResults, totalMs, iterationSummary)
     }
 
     // ── CSV export ────────────────────────────────────────────────────────────
@@ -610,7 +649,7 @@ program
     // ── Output JSON to file (before mail so it can be attached) ──────────────
     let savedJsonPath: string | undefined
     if (opts.outputJson) {
-      const jsonData = buildJsonReport(allResults, { totalDurationMs: totalMs, activePlugins })
+      const jsonData = buildJsonReport(allResults, { totalDurationMs: totalMs, activePlugins, iterations: iterationSummary })
       try {
         mkdirSync(dirname(opts.outputJson), { recursive: true })
         writeFileSync(opts.outputJson, JSON.stringify(jsonData, null, 2) + '\n', 'utf-8')
