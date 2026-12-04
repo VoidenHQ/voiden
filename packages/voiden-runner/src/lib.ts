@@ -20,7 +20,11 @@ export { loadEnvFile } from './envFile.js'
 export { resolveCliEnv, resolveEnvProfile, discoverEnvProfiles, EnvCliOptsError } from './envProfiles.js'
 export type { EnvCliOpts, EnvProfileInfo } from './envProfiles.js'
 
-export type { RunResult, CliReportEntry } from './types.js'
+// Data-driven runs (`run --data <file>`) — shared with the bundled `voiden run`.
+export { loadIterationData, parseCsvIterationData, parseJsonIterationData, summarizeIterations } from './iterationData.js'
+export type { IterationRow, IterationSummary } from './iterationData.js'
+
+export type { RunResult, RunEntry, CliReportEntry } from './types.js'
 
 export { discoverTools, verifyTools, validateTools, upsertToolStatus, registerDynamicTools, registerToolsFromDecisions, planServedTools, getCommitSha, registerMcpToolCapabilityProvider } from './mcpToolCapability.js'
 export type { ToolState, ToolVerifyResult, ToolStatus, ToolValidationIssue, DiscoverToolsOptions, VerifyToolsOptions, ToolStatusRecord, ServeDecision, McpToolCapabilityProvider, VerifyEntryCacheRecord, VerifyEntryCache, PlanServedToolsOptions } from './mcpToolCapability.js'
@@ -40,7 +44,7 @@ export { registerPluginManagementTools } from './plugins/managementTools.js'
 // detail and per-request formatting `voiden-runner run` itself uses,
 // exported so other CLIs (the bundled `voiden run` in apps/electron) can
 // render identical output instead of reimplementing it.
-export { printRequestResult, printRunSummary } from './cliPrint.js'
+export { printRequestResult, printRunSummary, printIterationHeader } from './cliPrint.js'
 
 // .void parsing, AI-agent integration (MCP registration + the standalone
 // "voiden-mcp" skill installed alongside the app's own richer "voiden"

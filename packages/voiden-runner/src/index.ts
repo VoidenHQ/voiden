@@ -51,7 +51,9 @@ import {
   loadSessionResults,
   clearSession,
 } from './session.js'
-import type { RunResult, CliReportEntry } from './types.js'
+import { printRequestResult, printRunSummary, printIterationHeader } from './cliPrint.js'
+import { loadIterationData, summarizeIterations, type IterationRow, type IterationSummary } from './iterationData.js'
+import type { RunEntry } from './types.js'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Exit codes — a stable, documented contract CI pipelines can branch on.
@@ -72,21 +74,6 @@ const EXIT_USAGE_ERROR = 2
 /** JSON output schema version — bump whenever a field is renamed, removed, or
  *  reinterpreted (adding a field is not a breaking change and does not need a bump). */
 const JSON_SCHEMA_VERSION = '1'
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Helpers
-// ─────────────────────────────────────────────────────────────────────────────
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes}B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)}MB`
-}
-
-function formatDuration(ms: number): string {
-  if (ms < 1000) return `${ms}ms`
-  return `${(ms / 1000).toFixed(2)}s`
-}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Spinner
@@ -114,183 +101,15 @@ function startSpinner(label: string): () => void {
 
 const DIVIDER = chalk.gray('─'.repeat(64))
 
-function printRunHeader(fileCount: number, pluginCount: number): void {
+function printRunHeader(fileCount: number, pluginCount: number, iterationCount?: number): void {
   console.log()
   console.log(
     chalk.bold.white('  voiden-runner') +
     chalk.gray(` · ${fileCount} file${fileCount !== 1 ? 's' : ''}`) +
+    (iterationCount !== undefined ? chalk.gray(` · ${iterationCount} iteration${iterationCount !== 1 ? 's' : ''}`) : '') +
     chalk.gray(` · ${pluginCount} plugin${pluginCount !== 1 ? 's' : ''} active`)
   )
   console.log(DIVIDER)
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Report entry renderer
-// ─────────────────────────────────────────────────────────────────────────────
-
-function renderReportEntries(entries: CliReportEntry[], verbose: boolean): void {
-  const assertions = entries.filter(e => e.type === 'assertion')
-  const logs = entries.filter(e => e.type === 'log')
-  const sections = entries.filter(e => e.type === 'section')
-
-  // Assertions — always shown (mirrors the test panel in the app)
-  if (assertions.length > 0) {
-    const passed = assertions.filter(e => e.type === 'assertion' && e.passed).length
-    const failed = assertions.length - passed
-    console.log(
-      `       assertions: ${chalk.green(`${passed} passed`)}` +
-      (failed > 0 ? chalk.red(` · ${failed} failed`) : '')
-    )
-    for (const e of assertions) {
-      if (e.type !== 'assertion') continue
-      const icon = e.passed ? chalk.green('  ✓') : chalk.red('  ✗')
-      let line = `       ${icon}  ${e.message}`
-      if (!e.passed && e.actual !== undefined && e.expected !== undefined) {
-        line += chalk.gray(`  (got ${JSON.stringify(e.actual)}, expected ${e.operator ?? '=='} ${JSON.stringify(e.expected)})`)
-      }
-      console.log(line)
-    }
-  }
-
-  // Script logs — only shown in verbose mode (same as app behaviour: logs visible in console panel)
-  if (verbose && logs.length > 0) {
-    const levelIcon: Record<string, string> = {
-      info: chalk.blue('ℹ'),
-      debug: chalk.gray('•'),
-      warn: chalk.yellow('⚠'),
-      error: chalk.red('✗'),
-      log: chalk.gray('·'),
-    }
-    for (const e of logs) {
-      if (e.type !== 'log') continue
-      const icon = (e.level ? levelIcon[e.level] : undefined) ?? chalk.gray('·')
-      console.log(chalk.gray(`       ${icon}  ${e.message}`))
-    }
-  }
-
-  // Section titles — shown when verbose, useful for grouping named test blocks
-  if (verbose) {
-    for (const e of sections) {
-      if (e.type !== 'section') continue
-      console.log(chalk.bold.gray(`       ── ${e.title} ──`))
-    }
-  }
-}
-
-function printKeyValue(label: string, obj: Record<string, string> | undefined) {
-  if (!obj || Object.keys(obj).length === 0) return
-  console.log(chalk.gray(`         ${label}:`))
-  for (const [k, v] of Object.entries(obj)) {
-    console.log(chalk.gray(`           ${chalk.dim(k + ':')} ${v}`))
-  }
-}
-
-function printBody(label: string, body: string | undefined) {
-  if (!body) return
-  console.log(chalk.gray(`         ${label}:`))
-  for (const line of body.split('\n')) {
-    console.log(chalk.gray(`           ${line}`))
-  }
-}
-
-function printRequestResult(
-  result: RunResult,
-  filePath: string,
-  index: number,
-  total: number,
-  showReq: boolean,
-  showRes: boolean,
-  verbose: boolean,
-): void {
-  const icon = result.success ? chalk.green('  ✓') : chalk.red('  ✗')
-  const counter = chalk.gray(`[${index}/${total}]`)
-  const fileName = chalk.bold(basename(filePath))
-
-  console.log()
-  console.log(`${counter} ${fileName}`)
-
-  const proto = chalk.cyan(result.protocol.toUpperCase().padEnd(4))
-  const method = result.method ? chalk.bold(result.method.padEnd(6)) + ' ' : '       '
-  const url = chalk.underline(result.url || '—')
-  const time = chalk.gray(formatDuration(result.durationMs))
-
-  let statusPart = ''
-  if (result.status !== undefined) {
-    const statusColor = result.success ? chalk.green : chalk.red
-    statusPart = statusColor(`  ${result.status} ${result.statusText ?? ''}`)
-  } else if (result.connected !== undefined) {
-    statusPart = result.connected
-      ? chalk.green('  Connected')
-      : chalk.red('  Failed to connect')
-  }
-
-  let sizePart = ''
-  if (result.size !== undefined) {
-    sizePart = chalk.gray(`  ${formatBytes(result.size)}`)
-  }
-
-  console.log(`${icon}  ${proto} ${method}${url}${statusPart}  ${time}${sizePart}`)
-
-  // ── Always show request details on failure (helps debug "fetch failed") ────
-  if (!result.success) {
-    if (result.error) console.log(chalk.red(`       ${result.error}`))
-    console.log(chalk.gray('       ↳ request sent:'))
-    console.log(chalk.gray(`           url:    ${result.url || '—'}`))
-    if (result.method) console.log(chalk.gray(`           method: ${result.method}`))
-    printKeyValue('headers', result.requestHeaders)
-    if (result.requestBody) printBody('body', result.requestBody)
-  }
-
-  // ── Report entries (emitted by plugins) ───────────────────────────────────
-  if (result.reportEntries && result.reportEntries.length > 0) {
-    renderReportEntries(result.reportEntries, verbose)
-  }
-
-  // ── Legacy assertion fields ───────────────────────────────────────────────
-  if (!result.reportEntries && (result.assertionsPassed !== undefined || result.assertionsFailed !== undefined)) {
-    const p = result.assertionsPassed ?? 0
-    const f = result.assertionsFailed ?? 0
-    console.log(`       assertions: ${chalk.green(`${p} passed`)}${f > 0 ? chalk.red(` · ${f} failed`) : ''}`)
-  }
-
-  // ── --show-req ────────────────────────────────────────────────────────────
-  if (showReq && result.success) {
-    console.log(chalk.gray('       ↳ request:'))
-    console.log(chalk.gray(`           url:    ${result.url || '—'}`))
-    if (result.method) console.log(chalk.gray(`           method: ${result.method}`))
-    printKeyValue('headers', result.requestHeaders)
-    if (result.requestBody) printBody('body', result.requestBody)
-  }
-
-  // ── --show-res ────────────────────────────────────────────────────────────
-  if (showRes) {
-    console.log(chalk.gray('       ↳ response:'))
-    printKeyValue('headers', result.responseHeaders)
-    if (result.body) printBody('body', result.body)
-  }
-}
-
-function printRunSummary(
-  results: Array<{ file: string; result: RunResult }>,
-  totalMs: number,
-): void {
-  const passed = results.filter(r => r.result.success).length
-  const failed = results.length - passed
-
-  console.log()
-  console.log(DIVIDER)
-
-  const passedStr = passed > 0 ? chalk.green(`${passed} passed`) : chalk.gray('0 passed')
-  const failedStr = failed > 0 ? chalk.red(`${failed} failed`) : chalk.gray('0 failed')
-
-  console.log(
-    `  ${chalk.bold('Summary')}  ` +
-    `${results.length} request${results.length !== 1 ? 's' : ''}  ·  ` +
-    `${passedStr}  ·  ${failedStr}  ·  ` +
-    chalk.gray(formatDuration(totalMs) + ' total')
-  )
-  console.log(DIVIDER)
-  console.log()
 }
 
 /**
@@ -299,8 +118,8 @@ function printRunSummary(
  * codes against — see the exit-codes comment above for the versioning rule.
  */
 function buildJsonReport(
-  results: Array<{ file: string; result: RunResult }>,
-  extra: { totalDurationMs?: number; activePlugins?: string[] } = {},
+  results: RunEntry[],
+  extra: { totalDurationMs?: number; activePlugins?: string[]; iterations?: IterationSummary } = {},
 ) {
   const passed = results.filter(r => r.result.success).length
   return {
@@ -311,16 +130,18 @@ function buildJsonReport(
       failed: results.length - passed,
       ...extra,
     },
-    requests: results.map(r => ({ file: r.file, ...r.result })),
+    // `iteration` is left out of the JSON when undefined (no --data file).
+    requests: results.map(({ file, iteration, result }) => ({ file, iteration, ...result })),
   }
 }
 
 function printRunSummaryJson(
-  results: Array<{ file: string; result: RunResult }>,
+  results: RunEntry[],
   totalMs: number,
   activePlugins: string[],
+  iterations?: IterationSummary,
 ): void {
-  const output = buildJsonReport(results, { totalDurationMs: totalMs, activePlugins })
+  const output = buildJsonReport(results, { totalDurationMs: totalMs, activePlugins, iterations })
   console.log(JSON.stringify(output, null, 2))
 }
 
@@ -551,7 +372,8 @@ program
     '    voiden-runner run ./requests/\n' +
     '    voiden-runner run auth.void users.void ./smoke/\n' +
     '    voiden-runner run ./ --env .env.staging --bail\n' +
-    '    voiden-runner run ./ --profile staging --environment staging.eu\n'
+    '    voiden-runner run ./ --profile staging --environment staging.eu\n' +
+    '    voiden-runner run ./ --data users.csv\n'
   )
   .option('-e, --env <path>', 'Path to one plain .env file for variable substitution — for a file outside the project\'s profile convention (e.g. a CI-provided secrets path). Mutually exclusive with --profile.')
   .option('--profile [name]', 'Use a project env profile (.voiden/env-<profile>-{public,private}.yaml, or that profile\'s legacy .env* fallback) — the same profile system the MCP select_environment tool exposes to an agent, now reachable from the command line too. Bare --profile (no name) means "default". Mutually exclusive with --env.')
@@ -560,6 +382,7 @@ program
     memo.push(val)
     return memo
   }, [])
+  .option('--data <file>', 'Run every file once per row of a .csv or .json data file, with that row\'s columns available as {{column}} variables (they override --env, --profile and --env-var)')
   .option('--show-req', 'Print sent request headers and body for each request')
   .option('--show-res', 'Print response headers and body for each request')
   .option('--bail', 'Stop immediately on first failure and exit 1 (CI fast-fail)')
@@ -623,6 +446,18 @@ program
       process.exit(EXIT_USAGE_ERROR)
     }
 
+    // --data: every file runs once per row of the data file
+    let iterationRows: IterationRow[] | undefined
+    if (opts.data) {
+      try {
+        iterationRows = loadIterationData(resolve(opts.data))
+      } catch (err: any) {
+        console.error(chalk.red(`  ✗  ${err.message}`))
+        process.exit(EXIT_USAGE_ERROR)
+      }
+    }
+    const iterationCount = iterationRows?.length ?? 1
+
     // --stop-on-failure is a CI-friendly alias for --bail
     const stopOnFailure: boolean = opts.bail || opts.stopOnFailure
 
@@ -652,7 +487,7 @@ program
 
     const runStart = Date.now()
     let anyFailed = false
-    const allResults: Array<{ file: string; result: RunResult }> = []
+    const allResults: RunEntry[] = []
 
     // In-memory runtime variables — shared across all files in this run.
     // Captured from {{$res.xxx}} runtime-variable blocks after each request.
@@ -674,42 +509,58 @@ program
     // Load plugins once for the entire session — not once per file.
     const activePlugins = await loadEnabledPlugins(opts.verbose ?? false)
 
-    // Collect results
-    for (let i = 0; i < resolvedFiles.length; i++) {
-      const file = resolvedFiles[i]
-      const stopSpinner = opts.json ? () => {} : startSpinner(`[${i + 1}/${resolvedFiles.length}]  ${basename(file)}`)
+    // Collect results — every file once, or once per data row with --data.
+    iterations: for (let iteration = 1; iteration <= iterationCount; iteration++) {
+      const row = iterationRows?.[iteration - 1]
+      // The row's values win over every other variable source, so {{column}}
+      // always means this iteration's value. Runtime variables still carry
+      // over from one iteration to the next, as they do from file to file.
+      const iterationEnv = row ? { ...env, ...row } : env
+      // Results only carry an iteration number when there is a data file.
+      const rowNumber = row ? iteration : undefined
 
-      try {
-        // --no-session: each file is fully isolated — no vars flow from one file to another.
-        // Session mode: all files share runtimeVars so captured vars chain across files.
-        const fileVars = opts.session ? runtimeVars : {}
-        const { results } = await runVoidFile(file, { env, verbose: opts.verbose, runtimeVars: fileVars, activePlugins, projectRoot: process.cwd() })
-        stopSpinner()
-        for (const { result } of results) {
-          if (!result.success) anyFailed = true
-          allResults.push({ file, result })
+      for (let i = 0; i < resolvedFiles.length; i++) {
+        const file = resolvedFiles[i]
+        const progress = `[${i + 1}/${resolvedFiles.length}]  ${basename(file)}`
+        const stopSpinner = opts.json ? () => {} : startSpinner(row ? `iteration ${iteration}/${iterationCount}  ${progress}` : progress)
+
+        try {
+          // --no-session: each file is fully isolated — no vars flow from one file to another.
+          // Session mode: all files share runtimeVars so captured vars chain across files.
+          const fileVars = opts.session ? runtimeVars : {}
+          const { results } = await runVoidFile(file, { env: iterationEnv, verbose: opts.verbose, runtimeVars: fileVars, activePlugins, projectRoot: process.cwd() })
+          stopSpinner()
+          for (const { result } of results) {
+            if (!result.success) anyFailed = true
+            allResults.push({ file, iteration: rowNumber, result })
+          }
+        } catch (err: any) {
+          stopSpinner()
+          anyFailed = true
+          allResults.push({
+            file,
+            iteration: rowNumber,
+            result: {
+              protocol: 'unknown',
+              url: '',
+              success: false,
+              durationMs: 0,
+              error: err?.message || String(err),
+            },
+          })
         }
-      } catch (err: any) {
-        stopSpinner()
-        anyFailed = true
-        allResults.push({
-          file,
-          result: {
-            protocol: 'unknown',
-            url: '',
-            success: false,
-            durationMs: 0,
-            error: err?.message || String(err),
-          },
-        })
-      }
 
-      // --bail / --stop-on-failure: halt immediately, let shell set -e propagate
-      if (stopOnFailure && anyFailed) {
-        console.log()
-        console.log(chalk.red(`  ✗  Stopped on first failure — ${resolvedFiles.length - i - 1} file(s) skipped`))
-        console.log(chalk.gray('     (exit code 1 — shell set -e will abort the parent script)'))
-        break
+        // --bail / --stop-on-failure: halt immediately, let shell set -e propagate
+        if (stopOnFailure && anyFailed) {
+          const skippedIterations = iterationCount - iteration
+          console.log()
+          console.log(chalk.red(
+            `  ✗  Stopped on first failure — ${resolvedFiles.length - i - 1} file(s) skipped` +
+            (skippedIterations > 0 ? `, and ${skippedIterations} remaining iteration(s)` : ''),
+          ))
+          console.log(chalk.gray('     (exit code 1 — shell set -e will abort the parent script)'))
+          break iterations
+        }
       }
     }
 
@@ -731,15 +582,20 @@ program
       }
     }
 
+    const iterationSummary = iterationRows ? summarizeIterations(allResults) : undefined
+
     if (opts.json) {
-      printRunSummaryJson(allResults, totalMs, activePlugins)
+      printRunSummaryJson(allResults, totalMs, activePlugins, iterationSummary)
     } else {
-      printRunHeader(resolvedFiles.length, activePlugins.length)
+      printRunHeader(resolvedFiles.length, activePlugins.length, iterationRows?.length)
       for (let i = 0; i < allResults.length; i++) {
-        const { file, result } = allResults[i]
+        const { file, iteration, result } = allResults[i]
+        if (iteration !== undefined && iteration !== allResults[i - 1]?.iteration) {
+          printIterationHeader(iteration, iterationCount)
+        }
         printRequestResult(result, file, i + 1, allResults.length, opts.showReq ?? false, opts.showRes ?? false, opts.verbose ?? false)
       }
-      printRunSummary(allResults, totalMs)
+      printRunSummary(allResults, totalMs, iterationSummary)
     }
 
     // ── CSV export ────────────────────────────────────────────────────────────
@@ -756,7 +612,7 @@ program
     // ── Output JSON to file (before mail so it can be attached) ──────────────
     let savedJsonPath: string | undefined
     if (opts.outputJson) {
-      const jsonData = buildJsonReport(allResults, { totalDurationMs: totalMs, activePlugins })
+      const jsonData = buildJsonReport(allResults, { totalDurationMs: totalMs, activePlugins, iterations: iterationSummary })
       try {
         mkdirSync(dirname(opts.outputJson), { recursive: true })
         writeFileSync(opts.outputJson, JSON.stringify(jsonData, null, 2) + '\n', 'utf-8')
