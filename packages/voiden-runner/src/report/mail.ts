@@ -1,5 +1,5 @@
 import { createTransport } from 'nodemailer'
-import type { RunResult, CliReportEntry } from '../types.js'
+import type { RunResult, RunEntry, CliReportEntry } from '../types.js'
 
 export interface MailReportOptions {
   to: string
@@ -122,13 +122,17 @@ function detailsBlock(result: RunResult): string {
   </details>`
 }
 
-function resultCard(file: string, result: RunResult): string {
+function resultCard(file: string, result: RunResult, iteration?: number): string {
   const ok        = result.success
   const iconColor = ok ? '#7fd0b2' : '#ee8da0'
   const icon      = ok ? '&#x2713;' : '&#x2717;'
   const filename  = file.split('/').pop() ?? file
   const durStr    = result.durationMs > 0 ? fmtMs(result.durationMs) : ''
   const sizeStr   = result.size !== undefined ? ` &middot; ${fmtBytes(result.size)}` : ''
+
+  const iterationLabel = iteration !== undefined
+    ? `<span style="color:#67728c;font-size:12px;font-weight:400"> &middot; iteration ${iteration}</span>`
+    : ''
 
   const methodBadge = result.method
     ? `<span style="background:#18233b;color:#d7b56d;font-size:10px;font-weight:600;padding:2px 6px;border-radius:3px;font-family:monospace;margin-right:6px">${esc(result.method)}</span>`
@@ -150,7 +154,7 @@ function resultCard(file: string, result: RunResult): string {
     <div style="padding:13px 16px;display:flex;align-items:flex-start;gap:12px">
       <span style="color:${iconColor};font-size:16px;font-weight:700;line-height:1.3;flex-shrink:0">${icon}</span>
       <div style="flex:1;min-width:0">
-        <div style="color:#e8eefc;font-size:14px;font-weight:500;margin-bottom:4px">${esc(filename)}</div>
+        <div style="color:#e8eefc;font-size:14px;font-weight:500;margin-bottom:4px">${esc(filename)}${iterationLabel}</div>
         <div style="color:#7f8aa3;font-size:12px;word-break:break-all">${methodBadge}${esc(result.url || '—')}</div>
       </div>
       <div style="text-align:right;flex-shrink:0;padding-left:12px">
@@ -163,7 +167,7 @@ function resultCard(file: string, result: RunResult): string {
 }
 
 function buildHtml(
-  results: Array<{ file: string; result: RunResult }>,
+  results: RunEntry[],
   totalMs: number,
   attachments: { csv?: string; json?: string } = {},
 ): string {
@@ -171,8 +175,8 @@ function buildHtml(
   const failed = results.length - passed
   const durStr = totalMs > 0 ? ` &middot; ${fmtMs(totalMs)} total` : ''
 
-  const failedCards = results.filter(r => !r.result.success).map(r => resultCard(r.file, r.result)).join('')
-  const passedCards = results.filter(r =>  r.result.success).map(r => resultCard(r.file, r.result)).join('')
+  const failedCards = results.filter(r => !r.result.success).map(r => resultCard(r.file, r.result, r.iteration)).join('')
+  const passedCards = results.filter(r =>  r.result.success).map(r => resultCard(r.file, r.result, r.iteration)).join('')
 
   const parts: string[] = []
   if (attachments.csv)  parts.push('CSV')
@@ -252,7 +256,7 @@ function buildHtml(
 // ─── Public API ───────────────────────────────────────────────────────────────
 
 export async function sendMailReport(
-  results: Array<{ file: string; result: RunResult }>,
+  results: RunEntry[],
   totalMs: number,
   opts: MailReportOptions,
 ): Promise<void> {

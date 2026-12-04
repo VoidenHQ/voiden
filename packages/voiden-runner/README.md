@@ -20,6 +20,7 @@ GitHub Actions, GitLab CI, Docker, and more.
   - [plugin](#plugin)
 - [Environment variables](#environment-variables)
 - [Runtime variables](#runtime-variables)
+- [Data-driven runs](#data-driven-runs)
 - [Sessions & Persistence](#sessions--persistence)
 - [Plugins](#plugins)
   - [voiden-scripting](#voiden-scripting)
@@ -60,6 +61,9 @@ voiden-runner run ./requests/ --env .env.staging
 # Stop on first failure (CI-friendly)
 voiden-runner run ./tests/ --env .env.ci --stop-on-failure
 
+# Run every file once per row of a data file
+voiden-runner run ./tests/ --env .env.ci --data users.csv
+
 # Send an email report (no attachment required — HTML includes all details)
 voiden-runner run ./tests/ \
   --env .env.staging \
@@ -91,6 +95,7 @@ voiden-runner run <paths...> [options]
 |---|---|
 | `-e, --env <path>` | Standard `.env` file (`KEY=VALUE`) — merged on top of system env |
 | `--env-var <k=v>` | Individual environment variable override (can be used multiple times) |
+| `--data <file>` | Run every file once per row of a `.csv` or `.json` data file, with that row's columns available as `{{column}}` — see [Data-driven runs](#data-driven-runs) |
 | `--bail` | Stop on first failure, exit 1 |
 | `--stop-on-failure` | Alias for `--bail` (shell `set -e` friendly) |
 | `--fail-on-error` | Run all files first, then exit 1 if any failed |
@@ -192,7 +197,8 @@ assertion expected values.
    (GitHub Actions secrets, GitLab CI variables, etc.) — always available, no
    flag needed
 2. **`--env` file** — standard `.env` file, overrides system variables
-3. **`--env-var` overrides** — per-run inline overrides, highest priority
+3. **`--env-var` overrides** — per-run inline overrides
+4. **`--data` row** — the current row of a [data file](#data-driven-runs), highest priority
 
 ### `--env` file format
 
@@ -315,6 +321,79 @@ voiden-runner run login.void get-profile.void --env .env
 
 The `token` and `userId` captured from `login.void` are automatically available
 in `get-profile.void`.
+
+---
+
+## Data-driven runs
+
+`--data <file>` repeats the run once per row of a data file: every `.void`
+file runs for row 1, then every file runs again for row 2, and so on. Each
+row's columns are available as `{{column}}` variables in URLs, headers, query
+params, bodies and auth, and in scripts as `voiden.env.get('column')`.
+
+```bash
+voiden-runner run login.void get-profile.void --env .env.ci --data users.csv
+```
+
+### CSV
+
+The first line names the columns; every later line is one iteration.
+
+```csv
+username,password,expectedName
+alice,s3cret,Alice Smith
+bob,"pa,ss",Bob Jones
+```
+
+Standard CSV quoting applies: wrap a value in double quotes to include commas,
+line breaks or quotes (written twice, `""`). Blank lines, and lines whose
+values are all empty, are skipped. Every row must have as many values as the
+header has columns.
+
+### JSON
+
+An array with one object per iteration, the same format Postman and Newman use:
+
+```json
+[
+  { "username": "alice", "userId": 1, "active": true },
+  { "username": "bob", "userId": 2, "active": false }
+]
+```
+
+Values that aren't strings are written as JSON, so `{{userId}}` becomes `1`
+and `{{active}}` becomes `true`.
+
+### How it runs
+
+- A row's values override every other variable source (`--env`, `--profile`,
+  `--env-var` and the system environment), for that iteration only.
+- Values are substituted as-is. Inside a JSON body, quote string values
+  yourself (`"name": "{{username}}"`).
+- Runtime variables captured in one iteration (`{{process.KEY}}`) are still
+  set in the next, the same way they carry over from file to file. With
+  `--no-session`, nothing carries over.
+- `--bail` / `--stop-on-failure` stops the whole run, including the
+  iterations that haven't started.
+- An iteration passes when every request in it succeeded.
+
+### Output
+
+The terminal output groups results under `Iteration 1/3`, `Iteration 2/3`, …
+headings, and the summary adds a line counting passed and failed iterations:
+
+```
+────────────────────────────────────────────────────────────────
+  Summary  6 requests  ·  5 passed  ·  1 failed  ·  842ms total
+           3 iterations  ·  2 passed  ·  1 failed
+────────────────────────────────────────────────────────────────
+```
+
+In `--json` / `--output-json` output each request has an `iteration` field
+(the 1-based row number) and `summary.iterations` holds
+`{ "total", "passed", "failed" }`. CSV reports get an `Iteration` column and
+email reports show the iteration on each request. Results saved to the
+session keep their iteration, so `report generate` shows it too.
 
 ---
 
@@ -594,6 +673,9 @@ CSV columns: `File`, `Protocol`, `Method`, `URL`, `Success`, `Status`,
 `StatusText`, `DurationMs`, `SizeBytes`, `Error`, `RequestHeaders`,
 `RequestBody`, `ResponseHeaders`, `ResponseBody`, `AssertionsPassed`,
 `AssertionsFailed`, `AssertionDetail`
+
+Results from a [`--data`](#data-driven-runs) run get an `Iteration` column
+right after `File`.
 
 ### Email
 

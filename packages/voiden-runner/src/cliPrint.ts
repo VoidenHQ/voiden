@@ -9,7 +9,8 @@
  */
 import chalk from 'chalk'
 import { basename } from 'path'
-import type { RunResult, CliReportEntry } from './types.js'
+import type { RunResult, RunEntry, CliReportEntry } from './types.js'
+import type { IterationSummary } from './iterationData.js'
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes}B`
@@ -164,11 +165,28 @@ export function printRequestResult(
   }
 }
 
+/** Heading printed before the first result of each iteration of a `--data` run. */
+export function printIterationHeader(iteration: number, total: number): void {
+  console.log()
+  console.log(chalk.bold(`  Iteration ${iteration}/${total}`))
+}
+
 const DIVIDER = chalk.gray('─'.repeat(64))
 
+function passedFailed(passed: number, failed: number): string {
+  const passedStr = passed > 0 ? chalk.green(`${passed} passed`) : chalk.gray('0 passed')
+  const failedStr = failed > 0 ? chalk.red(`${failed} failed`) : chalk.gray('0 failed')
+  return `${passedStr}  ·  ${failedStr}`
+}
+
+/**
+ * Prints the closing summary. Pass `iterations` for a `--data` run to add a
+ * line counting the iterations that passed and failed.
+ */
 export function printRunSummary(
-  results: Array<{ file: string; result: RunResult }>,
+  results: RunEntry[],
   totalMs: number,
+  iterations?: IterationSummary,
 ): void {
   const passed = results.filter(r => r.result.success).length
   const failed = results.length - passed
@@ -176,15 +194,18 @@ export function printRunSummary(
   console.log()
   console.log(DIVIDER)
 
-  const passedStr = passed > 0 ? chalk.green(`${passed} passed`) : chalk.gray('0 passed')
-  const failedStr = failed > 0 ? chalk.red(`${failed} failed`) : chalk.gray('0 failed')
-
   console.log(
     `  ${chalk.bold('Summary')}  ` +
     `${results.length} request${results.length !== 1 ? 's' : ''}  ·  ` +
-    `${passedStr}  ·  ${failedStr}  ·  ` +
+    `${passedFailed(passed, failed)}  ·  ` +
     chalk.gray(formatDuration(totalMs) + ' total')
   )
+  if (iterations) {
+    console.log(
+      `           ${iterations.total} iteration${iterations.total !== 1 ? 's' : ''}  ·  ` +
+      passedFailed(iterations.passed, iterations.failed)
+    )
+  }
   console.log(DIVIDER)
   console.log()
 }

@@ -38,3 +38,13 @@ export interface RunResult extends _RunResult {
   assertionsPassed?: number
   assertionsFailed?: number
 }
+
+// ─── Run entry ────────────────────────────────────────────────────────────────
+
+/** One request's result in a run, with the .void file it came from. */
+export interface RunEntry {
+  file: string
+  /** 1-based row of the `--data` file the request ran with. Absent when the run had no data file. */
+  iteration?: number
+  result: RunResult
+}
