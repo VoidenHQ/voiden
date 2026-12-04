@@ -25,6 +25,7 @@ import { Tip } from "@/core/components/ui/Tip";
 import { SearchPanelView } from "@/core/editors/code/lib/components/SearchPanelView";
 import { NoGlobalSearchContext } from "@/core/editors/code/lib/components/CodeEditor";
 import { SectionHeaderActions } from "./SectionHeaderActions";
+import { BatchExecutionSummary } from "./BatchExecutionSummary";
 
 /** The URL shows on hover over a section's status and name, keeping the header short. */
 const UrlHover = ({ url, children }: { url?: string; children: React.ReactNode }) =>
@@ -111,12 +112,18 @@ export function ResponsePanelContainer() {
   // Narrow selector: only subscribe to the two fields that affect rendering.
   // Action methods and getters are read from the store singleton to avoid
   // triggering re-renders on every scroll-position or tab-ID write.
-  const { isLoading, responses } = useResponseStore(
-    useShallow((s) => ({ isLoading: s.isLoading, responses: s.responses }))
+  const { isLoading, responses, batchProgressByTab } = useResponseStore(
+    useShallow((s) => ({
+      isLoading: s.isLoading,
+      responses: s.responses,
+      batchProgressByTab: s.batchProgressByTab,
+    }))
   );
+  const activeBatchProgress = activeTabId ? batchProgressByTab[activeTabId] : undefined;
   const {
     setActiveTabId,
     hydrateResponse,
+    clearBatchProgress,
     getActiveResponseNodeForTab,
     setActiveResponseNodeForTab,
     getResponsePanelScrollForTab,
@@ -669,6 +676,14 @@ export function ResponsePanelContainer() {
             onReplaceAll={() => {}}
           />
         </div>
+      )}
+
+      {/* Batch execution summary ("Run All") — stays visible during and after completion */}
+      {activeTabId && activeBatchProgress && (
+        <BatchExecutionSummary
+          progress={activeBatchProgress}
+          onDismiss={() => clearBatchProgress(activeTabId)}
+        />
       )}
 
       {/* Content area */}
