@@ -1,0 +1,202 @@
+import { writeFileSync, mkdirSync } from 'fs'
+import { dirname } from 'path'
+import type { RunResult } from '../types.js'
+import { resolveReportPath } from './outputPath.js'
+
+// --- XML helpers ---
+
+// Anything outside the XML 1.0 `Char` production: control characters other than
+// TAB/LF/CR, lone surrogates, and U+FFFE/U+FFFF. A parser rejects the whole
+// document on one of these, so they are dropped rather than escaped.
+const INVALID_XML_CHARS = /[^\x09\x0A\x0D\x20-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu
+
+function escapeText(s: string): string {
+  return s
+    .replace(INVALID_XML_CHARS, '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;')
+    // Parsers normalise a literal CR / CRLF to LF, so keep CR as a reference.
+    .replace(/\r/g, '&#13;')
+}
+
+// Attribute values are additionally whitespace-normalised by parsers (LF and
+// TAB become spaces), so keep those as character references too.
+function escapeAttr(s: string): string {
+  return escapeText(s).replace(/\n/g, '&#10;').replace(/\t/g, '&#9;')
+}
+
+function seconds(ms: number): string {
+  return ((Number.isFinite(ms) && ms > 0 ? ms : 0) / 1000).toFixed(3)
+}
+
+// --- Result -> test case ---
+
+interface Assertion {
+  message: string
+  passed: boolean
+  expected?: unknown
+  actual?: unknown
+  operator?: string
+}
+
+type Outcome =
+  | { kind: 'pass' }
+  | { kind: 'failure'; message: string; text: string }
+  | { kind: 'error'; message: string; text: string }
+
+interface TestCase {
+  name: string
+  classname: string
+  durationMs: number
+  outcome: Outcome
+}
+
+// Assertion values can be large (a whole response body) or sensitive, so they
+// are rendered compactly and capped.
+const MAX_VALUE_CHARS = 200
+
+function fmtValue(v: unknown): string {
+  let s: string
+  try {
+    s = JSON.stringify(v) ?? String(v)
+  } catch {
+    s = String(v)
+  }
+  return s.length > MAX_VALUE_CHARS ? `${s.slice(0, MAX_VALUE_CHARS)}... (truncated)` : s
+}
+
+function collectAssertions(result: RunResult): Assertion[] {
+  const fromEntries: Assertion[] = []
+  for (const e of result.reportEntries ?? []) {
+    if (e.type === 'assertion') {
+      fromEntries.push({ message: e.message, passed: e.passed, expected: e.expected, actual: e.actual, operator: e.operator })
+    }
+  }
+  if (fromEntries.length > 0) return fromEntries
+
+  // Legacy field — only consulted when reportEntries carries no assertions, so
+  // a result that happens to populate both is not double-counted.
+  return (result.assertions ?? []).map(a => ({
+    message: a.message,
+    passed: a.passed,
+    expected: a.expectedValue,
+    actual: a.actualValue,
+    operator: a.operator,
+  }))
+}
+
+function describeFailure(a: Assertion): string {
+  const parts: string[] = []
+  if (a.expected !== undefined) parts.push(`expected ${a.operator ?? '=='} ${fmtValue(a.expected)}`)
+  if (a.actual !== undefined) parts.push(`actual ${fmtValue(a.actual)}`)
+  return parts.length ? `${a.message} (${parts.join(', ')})` : a.message
+}
+
+function classify(result: RunResult): Outcome {
+  const assertions = collectAssertions(result)
+  const failed = assertions.filter(a => !a.passed)
+  const failedLines = failed.map(a => `- ${describeFailure(a)}`)
+
+  // A test case is a failure OR an error, never both; an error wins because it
+  // means the request itself did not complete as intended.
+  if (result.error) {
+    return { kind: 'error', message: result.error, text: [result.error, ...failedLines].join('\n') }
+  }
+
+  // The runner derives `success` from the HTTP status alone, so a non-2xx/3xx
+  // response is `success: false` even when every assertion passed. Without
+  // this branch such a request would show green here but red everywhere else.
+  if (!result.success && failed.length === 0) {
+    const message = result.status !== undefined
+      ? `HTTP ${result.status}${result.statusText ? ` ${result.statusText}` : ''}`
+      : 'Request failed'
+    return { kind: 'error', message, text: message }
+  }
+
+  if (failed.length > 0) {
+    return { kind: 'failure', message: `${failed.length} assertion(s) failed`, text: failedLines.join('\n') }
+  }
+
+  return { kind: 'pass' }
+}
+
+function toTestCase(file: string, result: RunResult): TestCase {
+  const label = result.method || result.protocol.toUpperCase()
+  return {
+    name: `${label} ${result.url}`.trim(),
+    classname: file,
+    durationMs: result.durationMs,
+    outcome: classify(result),
+  }
+}
+
+// --- Rendering ---
+
+function renderTestCase(tc: TestCase): string {
+  const attrs = `name="${escapeAttr(tc.name)}" classname="${escapeAttr(tc.classname)}" time="${seconds(tc.durationMs)}"`
+  const { outcome } = tc
+  if (outcome.kind === 'pass') return `    <testcase ${attrs}/>`
+  return [
+    `    <testcase ${attrs}>`,
+    `      <${outcome.kind} message="${escapeAttr(outcome.message)}">${escapeText(outcome.text)}</${outcome.kind}>`,
+    `    </testcase>`,
+  ].join('\n')
+}
+
+interface Totals { tests: number; failures: number; errors: number; durationMs: number }
+
+function totalsOf(cases: TestCase[]): Totals {
+  return {
+    tests: cases.length,
+    failures: cases.filter(c => c.outcome.kind === 'failure').length,
+    errors: cases.filter(c => c.outcome.kind === 'error').length,
+    durationMs: cases.reduce((sum, c) => sum + (Number.isFinite(c.durationMs) && c.durationMs > 0 ? c.durationMs : 0), 0),
+  }
+}
+
+function totalsAttrs(t: Totals): string {
+  return `tests="${t.tests}" failures="${t.failures}" errors="${t.errors}" time="${seconds(t.durationMs)}"`
+}
+
+/**
+ * Write a JUnit XML report: one `<testsuite>` per .void file (first-seen order),
+ * one `<testcase>` per request. Request/response bodies and headers are
+ * deliberately never written.
+ *
+ * @param results     Per-request results, tagged with the file they came from.
+ * @param outputPath  File path, or an existing directory (a timestamped
+ *                    `voiden-report-<ts>.xml` is created inside it).
+ * @returns The absolute path that was written.
+ */
+export function exportToJunit(
+  results: Array<{ file: string; result: RunResult }>,
+  outputPath: string,
+): string {
+  outputPath = resolveReportPath(outputPath, 'xml')
+
+  const suites = new Map<string, TestCase[]>()
+  for (const { file, result } of results) {
+    const cases = suites.get(file)
+    if (cases) cases.push(toTestCase(file, result))
+    else suites.set(file, [toTestCase(file, result)])
+  }
+
+  const all = [...suites.values()].flat()
+  const lines: string[] = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    `<testsuites ${totalsAttrs(totalsOf(all))}>`,
+  ]
+  for (const [file, cases] of suites) {
+    lines.push(`  <testsuite name="${escapeAttr(file)}" ${totalsAttrs(totalsOf(cases))}>`)
+    for (const tc of cases) lines.push(renderTestCase(tc))
+    lines.push('  </testsuite>')
+  }
+  lines.push('</testsuites>')
+
+  mkdirSync(dirname(outputPath), { recursive: true })
+  writeFileSync(outputPath, lines.join('\n') + '\n', 'utf-8')
+  return outputPath
+}

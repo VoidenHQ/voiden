@@ -3,6 +3,22 @@
 All notable changes to `@voiden/runner` are documented here. This package is
 versioned and released independently of the Voiden desktop app.
 
+## Unreleased
+
+### Added
+- `--junit <path>` on `run` and `report generate`: export a JUnit XML report for CI test dashboards
+  (Jenkins, GitLab, GitHub Actions, etc.). One `<testsuite>` per `.void` file and one `<testcase>`
+  per request. A failed assertion is a `<failure>` listing its expected and actual values; a
+  network/runner error, or an unsuccessful response with no failed assertion, is an `<error>`
+  (an error takes precedence, so a test case is never counted as both). Request and response
+  headers and bodies are never written. Accepts a file path or a directory
+  (`voiden-report-<timestamp>.xml` is created inside it), like `--csv`.
+- `--html <path>` on `run` and `report generate`: write the same HTML report that `--mail` sends,
+  minus the email attachment footer, to a file, with the same path rules as `--csv`. Unlike
+  `--junit`, it includes request and response headers and bodies.
+- `--csv`, `--junit`, `--html` and `--output-json` can be combined in one run. Under `--json`, the
+  `--junit`/`--html` success messages are not printed, so stdout stays machine-readable.
+
 ## v2.3.0 - 2026-09-28
 
 ### Fixed
