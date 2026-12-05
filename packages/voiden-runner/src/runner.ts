@@ -28,7 +28,8 @@ import {
   resolveLinkedFiles,
 } from '@voiden/executors'
 import type { PipelineResponse, LinkedBlockResolver } from '@voiden/executors'
-import { createCliElectron } from './cliElectron.js'
+import { createCliElectron, createCliScriptSendRequest } from './cliElectron.js'
+import type { CliNetworkOptions } from './dispatcher.js'
 import { loadEnabledPlugins } from './plugins/loader.js'
 import { getInstalledPluginInfo } from './plugins/versionInfo.js'
 import { normalizeBlocks } from './blockSchemaRegistry.js'
@@ -293,6 +294,8 @@ export interface RunOptions {
    * already resolved for this same command.
    */
   projectRoot?: string
+  /** Optional CLI proxy, TLS verification, and timeout configuration. */
+  network?: CliNetworkOptions
 }
 
 export interface SectionResult {
@@ -370,7 +373,8 @@ export async function runVoidFile(
   // {{process.xxx}}, and projectRoot so a binary/multipart file field's
   // stored path (which can use the app's own legacy leading-slash
   // project-relative convention) resolves the same way the app itself does.
-  const ipcAdapter = createCliElectron(env, runtimeVars, options.projectRoot)
+  const ipcAdapter = createCliElectron(env, runtimeVars, options.projectRoot, options.network)
+  const cliSendRequest = createCliScriptSendRequest(env, runtimeVars, options.projectRoot, options.network)
 
   const results: SectionResult[] = []
 
@@ -387,11 +391,11 @@ export async function runVoidFile(
     const doc    = blocksToDoc(normalizedBlocks)
     const editor = { getJSON: () => doc }
 
-    // 3. Inject CLI env + runtime vars so scripting hooks can access them via
-    //    editor.__cliEnv  (→ voiden.env.get)
-    //    editor.__cliVars (→ voiden.variables.get/set — mutating this mutates runtimeVars)
-    ;(editor as any).__cliEnv  = env
-    ;(editor as any).__cliVars = runtimeVars   // shared reference — mutations propagate
+    // 3. Inject CLI env + runtime vars + script sub-request helper so scripting hooks
+    //    can access them via editor.__cliEnv, editor.__cliVars, and editor.__cliSendRequest.
+    ;(editor as any).__cliEnv         = env
+    ;(editor as any).__cliVars        = runtimeVars   // shared reference — mutations propagate
+    ;(editor as any).__cliSendRequest = cliSendRequest
 
     // Extract raw request info before executing — used to populate failure
     // results when the pipeline catches the error internally (e.g. unresolved

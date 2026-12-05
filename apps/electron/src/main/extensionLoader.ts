@@ -18,6 +18,8 @@ import { app } from "electron";
 import { replaceVariablesSecure } from "./env";
 import { registerVariableProvider, unregisterVariableProviders, type VariableResolver } from "./variableProviders";
 import { registerPluginExecutor, unregisterPluginExecutors, type PluginExecutor } from "./pluginExecutors";
+import { sendScriptRequestFromMain, type ScriptMainRequestParams } from "./ipc/request";
+import type { ScriptResponse } from "@voiden/executors";
 import { getActiveProject } from "./state";
 import type { ExtensionData } from "../shared/types";
 import { logger } from "./logger";
@@ -87,6 +89,19 @@ function createContextForExtension(extensionId: string): {
      */
     registerExecutor(protocol: string, execute: PluginExecutor) {
       return registerPluginExecutor(extensionId, protocol, execute);
+    },
+    /**
+     * Send an HTTP/HTTPS request through Voiden's secure main-process pipeline,
+     * honoring active environment, folder `.env`, runtime/in-flight variables,
+     * proxy settings, TLS verification, and client certificates.
+     *
+     * @param options Request options and Electron context for variable/project resolution.
+     * @returns Normalized response matching `voiden.response` plus `ok`.
+     * @example
+     * const res = await ctx.request.send({ request: { url: '{{API}}/me' }, event });
+     */
+    send(options: ScriptMainRequestParams): Promise<ScriptResponse> {
+      return sendScriptRequestFromMain(options);
     },
   };
 

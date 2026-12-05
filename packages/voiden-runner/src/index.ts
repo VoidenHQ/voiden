@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { program } from 'commander'
+import { program, Option } from 'commander'
 import { readFileSync, existsSync, statSync, writeFileSync, mkdirSync, unlinkSync } from 'fs'
 import { resolve, relative, basename, join, dirname } from 'path'
 import { fileURLToPath } from 'url'
@@ -579,6 +579,15 @@ program
   .option('--smtp-secure', 'Use TLS for SMTP (true/false)')
   .option('--smtp-user <user>', 'SMTP username')
   .option('--smtp-pass <pass>', 'SMTP password')
+  .option('-k, --insecure', 'Disable TLS certificate verification for HTTPS requests')
+  .option('--proxy <url>', 'Route HTTP/HTTPS requests through this proxy URL (overrides HTTP_PROXY/HTTPS_PROXY)')
+  .addOption((() => {
+    // Prevent Commander from treating --no-proxy <hosts> as a boolean negation of --proxy.
+    const opt = new Option('--no-proxy <hosts>', 'Comma-separated host/domain patterns to bypass proxy (overrides NO_PROXY)')
+    opt.negate = false
+    opt.attributeName = () => 'noProxy'
+    return opt
+  })())
   .action(async (paths: string[], opts) => {
     // Priority order (lowest → highest):
     //   system env (process.env) → --env file → --env-var overrides
@@ -683,7 +692,18 @@ program
         // --no-session: each file is fully isolated — no vars flow from one file to another.
         // Session mode: all files share runtimeVars so captured vars chain across files.
         const fileVars = opts.session ? runtimeVars : {}
-        const { results } = await runVoidFile(file, { env, verbose: opts.verbose, runtimeVars: fileVars, activePlugins, projectRoot: process.cwd() })
+        const { results } = await runVoidFile(file, {
+          env,
+          verbose: opts.verbose,
+          runtimeVars: fileVars,
+          activePlugins,
+          projectRoot: process.cwd(),
+          network: {
+            insecure: opts.insecure,
+            proxy: opts.proxy,
+            noProxy: opts.noProxy,
+          },
+        })
         stopSpinner()
         for (const { result } of results) {
           if (!result.success) anyFailed = true
