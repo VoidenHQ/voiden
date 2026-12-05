@@ -529,15 +529,73 @@ export async function getRequestEnvironment(projectPath: string, requestFilePath
 }
 
 /**
+ * Replace `{{VARIABLE}}` and `{{process.xxx}}` references against resolved maps.
+ *
+ * @param text Input string containing template references.
+ * @param options Resolved environment, runtime process variables, and plugin provider values.
+ * @returns Text with known variable references substituted (`$faker.*` left untouched).
+ * @example substituteVariablesInText("{{BASE}}/{{process.id}}", { env: { BASE: "https://api" }, processVars: { id: 42 } })
+ */
+export function substituteVariablesInText(
+  text: string,
+  options: {
+    env?: Record<string, string>;
+    processVars?: Record<string, any>;
+    providerValues?: Map<string, string>;
+  },
+): string {
+  const { env = {}, processVars = {}, providerValues } = options;
+
+  return text.replace(/\{\{([^}]+)\}\}/g, (match, varName) => {
+    const trimmedVarName = varName.trim();
+
+    // Skip faker variables - they should already be replaced by Stage 5 faker hook
+    if (trimmedVarName.startsWith("$faker.")) {
+      return match;
+    }
+
+    // Handle {{process.xxx}} — resolve from runtime variables
+    if (trimmedVarName.startsWith("process.")) {
+      const processKey = trimmedVarName.slice("process.".length).trim();
+      const value = processVars[processKey];
+      if (value !== undefined && value !== null) {
+        return typeof value === "object" ? JSON.stringify(value) : String(value);
+      }
+      return match;
+    }
+
+    // Handle {{ENV_VAR}} — resolve from environment
+    const value = env[trimmedVarName];
+    if (value !== undefined) {
+      return value;
+    }
+
+    const providerValue = providerValues?.get(trimmedVarName);
+    if (providerValue !== undefined) {
+      return providerValue;
+    }
+
+    return match; // Keep original if not found
+  });
+}
+
+/**
  * Replace {{VARIABLE}} patterns using the executing file's environment.
  * @param text Request text containing variable references.
  * @param projectPath Workspace root.
  * @param requestFilePath Absolute path to a saved request, when available.
  * @param event IPC event used to read the correct window's selected environment.
+ * @param processVarsOverlay Optional in-flight runtime variables overriding persisted `.process.env.json`.
  * @returns Text with available variables substituted.
  * @example await replaceVariablesSecure("{{HOST}}", projectPath, requestFilePath)
  */
-export async function replaceVariablesSecure(text: string, projectPath: string, requestFilePath?: string, event?: IpcMainInvokeEvent): Promise<string> {
+export async function replaceVariablesSecure(
+  text: string,
+  projectPath: string,
+  requestFilePath?: string,
+  event?: IpcMainInvokeEvent,
+  processVarsOverlay?: Record<string, any>,
+): Promise<string> {
 
   const appState = getAppState(event);
   const activeEnvPath = appState.directories[projectPath]?.activeEnv;
@@ -563,6 +621,12 @@ export async function replaceVariablesSecure(text: string, projectPath: string, 
     }
   } catch { /* file may not exist */ }
 
+  if (processVarsOverlay) {
+    for (const [k, v] of Object.entries(processVarsOverlay)) {
+      if (v !== undefined) processVars[k] = v;
+    }
+  }
+
   // Plugin-provided namespaces, e.g. {{vault.api_token}} — see variableProviders.ts
   const providerValues = await resolveProviderVariables(text, {
     projectPath,
@@ -570,40 +634,7 @@ export async function replaceVariablesSecure(text: string, projectPath: string, 
     env,
   });
 
-  // Replace {{VAR_NAME}} and {{process.xxx}} patterns
-  const result = text.replace(/\{\{([^}]+)\}\}/g, (match, varName) => {
-    const trimmedVarName = varName.trim();
-
-    // Skip faker variables - they should already be replaced by Stage 5 faker hook
-    if (trimmedVarName.startsWith('$faker.')) {
-      return match;
-    }
-
-    // Handle {{process.xxx}} — resolve from runtime variables
-    if (trimmedVarName.startsWith('process.')) {
-      const processKey = trimmedVarName.slice('process.'.length).trim();
-      const value = processVars[processKey];
-      if (value !== undefined && value !== null) {
-        return typeof value === 'object' ? JSON.stringify(value) : String(value);
-      }
-      return match;
-    }
-
-    // Handle {{ENV_VAR}} — resolve from environment
-    const value = env[trimmedVarName];
-    if (value !== undefined) {
-      return value;
-    }
-
-    const providerValue = providerValues.get(trimmedVarName);
-    if (providerValue !== undefined) {
-      return providerValue;
-    }
-
-    return match; // Keep original if not found
-  });
-
-  return result;
+  return substituteVariablesInText(text, { env, processVars, providerValues });
 }
 
 /**

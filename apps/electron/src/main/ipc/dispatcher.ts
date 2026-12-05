@@ -98,23 +98,30 @@ function isExcludedFromProxy(hostname: string, pattern: string): boolean {
  * @param options.singleConnection Keep every request this dispatcher makes on one
  *   connection. NTLM needs it: it authenticates the connection, and a normal pool opens a
  *   new one for a request that follows another straight away.
+ * @param options.timeoutMs Per-request timeout override in milliseconds (`0` disables timeout).
+ *   `undefined` falls back to `settings.requests.timeout`.
  */
 export function getDispatcher(
   settings: any,
   requestUrl: string,
   clientCertificate?: ClientCertificateConnectOptions,
-  options?: { disableTlsVerification?: boolean; singleConnection?: boolean },
+  options?: { disableTlsVerification?: boolean; singleConnection?: boolean; timeoutMs?: number },
 ): {
   dispatcher?: Agent | ProxyAgent;
   proxyInfo?: { name: string; host: string; port: number };
   /** TLS details of the last connection this dispatcher made (HTTPS only). */
   getTlsInfo: () => TlsConnectionDetails | undefined;
+  /** Closes the ephemeral dispatcher after an HTTP request completes. */
+  close?: () => Promise<void>;
 } {
   const disableTls = typeof options?.disableTlsVerification === "boolean"
     ? options.disableTlsVerification
     : settings?.requests?.disable_tls_verification === true;
   const timeoutSec = settings?.requests?.timeout ?? 300;
-  const timeoutMs = timeoutSec > 0 ? timeoutSec * 1000 : 0;
+  const defaultTimeoutMs = timeoutSec > 0 ? timeoutSec * 1000 : 0;
+  const timeoutMs = typeof options?.timeoutMs === "number"
+    ? (options.timeoutMs > 0 ? options.timeoutMs : 0)
+    : defaultTimeoutMs;
   const proxyEnabled = settings?.proxy?.enabled === true;
   const activeProxyId = settings?.proxy?.activeProxyId;
 
@@ -147,13 +154,15 @@ export function getDispatcher(
 
   // If no proxy is enabled, return TLS agent if needed
   if (!proxyEnabled || !activeProxyId) {
-    return { dispatcher: directAgent(), getTlsInfo };
+    const agent = directAgent();
+    return { dispatcher: agent, getTlsInfo, close: () => agent.close() };
   }
 
   // Find the active proxy configuration
   const activeProxy = settings.proxy.proxies?.find((p: any) => p.id === activeProxyId);
   if (!activeProxy) {
-    return { dispatcher: directAgent(), getTlsInfo };
+    const agent = directAgent();
+    return { dispatcher: agent, getTlsInfo, close: () => agent.close() };
   }
 
   // Check if domain is excluded from proxy
@@ -161,7 +170,8 @@ export function getDispatcher(
     try {
       const hostname = new URL(requestUrl).hostname;
       if (activeProxy.excludedDomains.some((pattern: string) => isExcludedFromProxy(hostname, pattern))) {
-        return { dispatcher: directAgent(), getTlsInfo };
+        const agent = directAgent();
+        return { dispatcher: agent, getTlsInfo, close: () => agent.close() };
       }
     } catch (error) {
       // Continue with proxy on parse error
@@ -181,20 +191,22 @@ export function getDispatcher(
 
   // ProxyAgent ignores `connect` for the target server: TLS options for the
   // tunnelled connection (verification, client certificate) go in `requestTls`.
+  const proxyAgent = new ProxyAgent({
+    uri: proxyUrl,
+    ...(hasTargetTls ? { requestTls: targetTls } : {}),
+    ...connectionLimit,
+    factory,
+    bodyTimeout: timeoutMs,
+    headersTimeout: timeoutMs,
+  });
   return {
-    dispatcher: new ProxyAgent({
-      uri: proxyUrl,
-      ...(hasTargetTls ? { requestTls: targetTls } : {}),
-      ...connectionLimit,
-      factory,
-      bodyTimeout: timeoutMs,
-      headersTimeout: timeoutMs,
-    }),
+    dispatcher: proxyAgent,
     proxyInfo: {
       name: activeProxy.name,
       host: activeProxy.host,
       port: activeProxy.port,
     },
     getTlsInfo,
+    close: () => proxyAgent.close(),
   };
 }
