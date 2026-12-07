@@ -14,7 +14,7 @@ import { SendRequestButton } from "./SendRequestButton";
 import { ResponseViewer, type ResponseViewerHandle } from "./ResponseViewer";
 import { useMemo, useEffect, useCallback, useState, useRef, useSyncExternalStore } from "react";
 import { usePluginStore, type ResponsePanelSection } from "@/plugins";
-import { Search, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown } from "lucide-react";
+import { Search, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, GitCommitHorizontal } from "lucide-react";
 import { useGetPanelTabs } from "@/core/layout/hooks";
 import { parseMarkdown } from "@/core/editors/voiden/markdownConverter";
 import { getSchema } from "@tiptap/core";
@@ -25,6 +25,8 @@ import { Tip } from "@/core/components/ui/Tip";
 import { SearchPanelView } from "@/core/editors/code/lib/components/SearchPanelView";
 import { NoGlobalSearchContext } from "@/core/editors/code/lib/components/CodeEditor";
 import { SectionHeaderActions } from "./SectionHeaderActions";
+import { ResponseDiffView } from "./ResponseDiffView";
+import { runKey, useResponseRunsStore } from "../stores/responseRunsStore";
 
 /** The URL shows on hover over a section's status and name, keeping the header short. */
 const UrlHover = ({ url, children }: { url?: string; children: React.ReactNode }) =>
@@ -104,6 +106,13 @@ export function ResponsePanelContainer() {
   const activeTab = panelData?.tabs?.find((tab) => tab.id === activeTabId);
   const isVoidFile = activeTab?.title?.endsWith(".void") ?? false;
   const activeFilePath = (activeTab as any)?.source || undefined;
+  // File-at-commit tabs can run the file as it was (#641); their responses are that version's.
+  const oldVersion = useMemo(() => {
+    const meta = (activeTab as any)?.meta;
+    return activeTab?.type === "diff" && !meta?.isWorkingDirectory && typeof meta?.compareBranch === "string" && /^[0-9a-f]{7,40}$/i.test(meta.compareBranch)
+      ? { shortHash: meta.compareBranch.slice(0, 7) }
+      : null;
+  }, [activeTab]);
 
   // All plugin-registered response panel sections with results for the active tab
   const pluginResponseSections = useRegisteredResponsePanelSections(activeTabId);
@@ -114,6 +123,9 @@ export function ResponsePanelContainer() {
   const { isLoading, responses } = useResponseStore(
     useShallow((s) => ({ isLoading: s.isLoading, responses: s.responses }))
   );
+  const compareOpen = useResponseRunsStore((s) => s.compareOpen);
+  // Subscribed so a section's Compare follows its request (runKey reads this map).
+  const sectionIds = useResponseRunsStore((s) => s.sectionIds);
   const {
     setActiveTabId,
     hydrateResponse,
@@ -247,6 +259,15 @@ export function ResponsePanelContainer() {
         : next;
     });
   }, [activeTabId, responses]);
+
+  // Link each open file tab to its path, so Compare's past runs are saved per file
+  // (in the app's local storage, not the project) and come back after a restart.
+  useEffect(() => {
+    const { linkTab } = useResponseRunsStore.getState();
+    (panelData?.tabs || []).forEach((tab: any) => {
+      if (tab?.type === "document" && typeof tab.source === "string" && tab.source) void linkTab(tab.id, tab.source);
+    });
+  }, [panelData?.tabs]);
 
   // Evict cached viewers whose tabs have been closed
   useEffect(() => {
@@ -625,6 +646,17 @@ export function ResponsePanelContainer() {
         )}
       </div>}
 
+      {/* An old version opened from Commit History (#641): say where these responses came from */}
+      {oldVersion && activeTabId && hasAnyResponse(responses[activeTabId]) && (
+        <div className="px-3 py-1 border-b border-border bg-accent/10 text-[11px] text-comment flex items-center gap-1.5 flex-shrink-0 min-w-0">
+          <GitCommitHorizontal size={12} className="text-accent flex-shrink-0" />
+          <span className="truncate">
+            Old version at <span className="font-mono text-accent">{oldVersion.shortHash}</span>, sent to today&apos;s API with the current environment.
+            Open <span className="text-text">Compare</span> to see it next to the current file.
+          </span>
+        </div>
+      )}
+
       {/* Hidden — mounts SendRequestButton for Cmd+Enter hotkey registration */}
       {isVoidFile && <div className="hidden"><SendRequestButton /></div>}
 
@@ -854,7 +886,16 @@ export function ResponsePanelContainer() {
                           </Tip>
                         </div>
                       </div>
-                      <div className="flex-1 min-h-0 min-w-0 ml-2 overflow-hidden">
+                      {compareOpen[runKey(tabId, sections[0].sectionIndex, sectionIds)] && (
+                        <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
+                          <ResponseDiffView runKey={runKey(tabId, sections[0].sectionIndex, sectionIds)} fill />
+                        </div>
+                      )}
+                      {/* Kept mounted (just hidden) while comparing, so its scroll and node state survive. */}
+                      <div
+                        className="flex-1 min-h-0 min-w-0 ml-2 overflow-hidden"
+                        style={compareOpen[runKey(tabId, sections[0].sectionIndex, sectionIds)] ? { display: "none" } : undefined}
+                      >
                         <ResponseViewer
                           ref={(handle) => {
                             if (handle) viewerRefs.current.set(`${tabId}:0`, handle);
@@ -1108,8 +1149,14 @@ export function ResponsePanelContainer() {
                               </div>
                             </div>
                             {/* Response content — hidden when collapsed */}
+                            {!isCollapsed && compareOpen[runKey(tabId, sectionIndex, sectionIds)] && (
+                              <ResponseDiffView runKey={runKey(tabId, sectionIndex, sectionIds)} />
+                            )}
                             {!isCollapsed && (
-                              <div className="flex-1 min-h-0 min-w-0 ml-2 overflow-hidden">
+                              <div
+                                className="flex-1 min-h-0 min-w-0 ml-2 overflow-hidden"
+                                style={compareOpen[runKey(tabId, sectionIndex, sectionIds)] ? { display: "none" } : undefined}
+                              >
                                 <ResponseViewer
                                   ref={(handle) => {
                                     if (handle) viewerRefs.current.set(`${tabId}:${sectionIndex}`, handle);

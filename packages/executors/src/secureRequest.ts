@@ -16,11 +16,19 @@ import type { RestApiRequestState } from './pipeline/types.js'
 import { executeWebSocket } from './websocket.js'
 import { executeGrpc } from './grpc.js'
 import { executeMcpOperation } from './mcp.js'
+import type { ClientCertificateConnectOptions, ResolvedClientCertificate } from './clientCertificates.js'
+import { createSingleConnectionDispatcher, fetchWithDigest, fetchWithNtlm, prepareAuth, setHeader, signRequest } from './auth/index.js'
 import {
   assertNoUnresolvedTemplates,
   UnresolvedVariablesError,
   validateResolvedStrings,
 } from './unresolvedVariables.js'
+
+/** The request's per-request TLS verification override, if it set one. */
+export function tlsOverride(requestState: { metadata?: Record<string, any> }): { disableTlsVerification?: boolean } | undefined {
+  const value = requestState.metadata?.disable_tls_verification
+  return typeof value === 'boolean' ? { disableTlsVerification: value } : undefined
+}
 
 // ─── Adapter interface ────────────────────────────────────────────────────────
 
@@ -32,8 +40,31 @@ export interface SecureRequestAdapter {
   /**
    * Return an undici-compatible dispatcher and optional proxy metadata for a URL.
    * Electron passes an Agent or ProxyAgent; CLI omits this for plain fetch.
+   *
+   * `options.disableTlsVerification` is the request's `disable_tls_verification`
+   * option; when present it overrides the app-wide setting for this request.
+   *
+   * `options.singleConnection` asks for a dispatcher that keeps every request to the origin on
+   * one connection. NTLM needs this: it authenticates the connection, and a normal pool opens a
+   * new one for a request that follows another straight away.
    */
-  getDispatcher?(url: string): { dispatcher?: any; proxyInfo?: any }
+  getDispatcher?(
+    url: string,
+    clientCertificate?: ClientCertificateConnectOptions,
+    options?: { disableTlsVerification?: boolean; singleConnection?: boolean },
+  ): {
+    dispatcher?: any
+    proxyInfo?: any
+    /** Real TLS details of the connection, read after the response arrives. */
+    getTlsInfo?: () => any
+  }
+  /**
+   * Resolve the mTLS client certificate for a URL (see resolveClientCertificate).
+   * `choice` is the request's `client_certificate` option: `auto`, `none` or a profile name.
+   * Should throw ClientCertificateError when the configuration is broken so the
+   * request fails with a clear message instead of going out without a certificate.
+   */
+  resolveClientCertificate?(url: string, choice?: string): Promise<ResolvedClientCertificate | null>
   /** Whether to follow HTTP redirects. Defaults to true. */
   followRedirects?: boolean
   /**
@@ -77,6 +108,8 @@ export interface SecureHttpResult {
     headers: { key: string; value: string }[]
     httpVersion: string
     proxy?: any
+    /** Name of the client certificate profile used for this request, if any. */
+    clientCertificate?: string
     tlsInfo?: any
     body?: string | null
     bodyContentType?: string | null
@@ -443,26 +476,80 @@ export async function executeSecureRequest(
   }
 
   // ── 10. Apply dispatcher (proxy / TLS agent) ──────────────────────────────
+  // Advanced auth: the config's {{variables}} are resolved here, as for every other field.
+  const advancedAuth = await prepareAuth(requestState.auth, rv)
+  const singleConnection = advancedAuth?.type === 'ntlm'
+
   let proxyInfo: any
+  let clientCertificateProfile: string | undefined
+  let getTlsInfo: (() => any) | undefined
   if (adapter.getDispatcher) {
-    const { dispatcher, proxyInfo: pi } = adapter.getDispatcher(url)
+    const clientCertificate = adapter.resolveClientCertificate
+      ? await adapter.resolveClientCertificate(url, requestState.metadata?.client_certificate)
+      : null
+    clientCertificateProfile = clientCertificate?.profile
+    // Unchanged for every request but NTLM: the adapter still gets just the TLS override.
+    const dispatcherOptions = singleConnection
+      ? { ...tlsOverride(requestState), singleConnection: true }
+      : tlsOverride(requestState)
+    const { dispatcher, proxyInfo: pi, getTlsInfo: gt } = adapter.getDispatcher(url, clientCertificate?.connect, dispatcherOptions)
     if (dispatcher) fetchOptions.dispatcher = dispatcher
     proxyInfo = pi
+    getTlsInfo = gt
   }
+  // No dispatcher from the caller (the headless runner): NTLM still needs its one connection.
+  const ownDispatcher = singleConnection && !fetchOptions.dispatcher ? createSingleConnectionDispatcher() : undefined
+  if (ownDispatcher) fetchOptions.dispatcher = ownDispatcher.dispatcher
 
   // ── 11. Add default HTTP headers ──────────────────────────────────────────
   addDefaultHttpHeaders(headers, url)
   fetchOptions.headers = headers
 
+  // ── 11b. Advanced auth ─────────────────────────────────────────────────────
+  // AWS Signature and Hawk sign the finished request, so they run now that the URL, headers and
+  // body are final. Digest and NTLM answer a challenge from the server and wrap the send below.
+  // The default headers ask the server to close the connection after each response. NTLM
+  // authenticates the connection, so for NTLM it has to stay open.
+  if (advancedAuth?.type === 'ntlm') setHeader(headers, 'Connection', 'keep-alive')
+  if (advancedAuth) {
+    // A body that can't be hashed up front (multipart, streams) is signed as UNSIGNED-PAYLOAD.
+    const sentBody = fetchOptions.body
+    const signableBody = sentBody === undefined || typeof sentBody === 'string' || sentBody instanceof Uint8Array
+      ? sentBody
+      : null
+    signRequest(advancedAuth, { method, url, headers, body: signableBody, contentType: requestState.contentType })
+  }
+
   // ── 12. Execute HTTP request ──────────────────────────────────────────────
-  const response = await fetch(url, fetchOptions as RequestInit)
-  const buffer = response.body ? await response.arrayBuffer() : null
+  const challengeContext = { url, init: fetchOptions, headers, config: advancedAuth?.config ?? {} }
+  let response: Response
+  let buffer: ArrayBuffer | null
+  try {
+    response = advancedAuth?.type === 'digest-auth'
+      ? await fetchWithDigest(challengeContext)
+      : advancedAuth?.type === 'ntlm'
+        ? await fetchWithNtlm(challengeContext)
+        : await fetch(url, fetchOptions as RequestInit)
+    buffer = response.body ? await response.arrayBuffer() : null
+  } finally {
+    await ownDispatcher?.close().catch(() => {})
+  }
 
   // ── 13. Build request metadata for display ────────────────────────────────
   const requestMetaHeaders = Object.entries(headers).map(([k, v]) => ({ key: k, value: v as string }))
   const isHttps = new URL(url).protocol === 'https:'
+  // Real details when the adapter captured them (the app does); otherwise only
+  // that the URL was HTTPS, never made-up protocol or cipher values.
+  const captured = isHttps ? getTlsInfo?.() : undefined
   const tlsInfo = isHttps
-    ? { protocol: 'TLS 1.3', cipher: 'TLS_AES_128_GCM_SHA256', isSecure: true }
+    ? captured
+      ? {
+          ...captured,
+          ...(captured.clientCertificate && clientCertificateProfile
+            ? { clientCertificate: { ...captured.clientCertificate, name: clientCertificateProfile } }
+            : {}),
+        }
+      : { isSecure: true }
     : undefined
   const responseProtocol = requestState.protocolType === 'graphql' ? 'graphql' : 'rest'
 
@@ -504,6 +591,7 @@ export async function executeSecureRequest(
       headers: requestMetaHeaders,
       httpVersion: (response as any).httpVersion ?? 'HTTP/1.1',
       proxy: proxyInfo,
+      clientCertificate: clientCertificateProfile,
       tlsInfo,
       body: requestBodySent,
       bodyContentType: requestBodyContentType,

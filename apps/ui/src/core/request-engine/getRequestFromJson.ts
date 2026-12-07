@@ -228,7 +228,7 @@ export const parseAuthNode = (editor: Doc) => {
       break;
     case "digest": finalConfig = { username: config.username || "", password: config.password || "", realm: config.realm || "", algorithm: config.algorithm || "MD5" }; break;
     case "ntlm": finalConfig = { username: config.username || "", password: config.password || "", domain: config.domain || "", workstation: config.workstation || "" }; break;
-    case "awsSignature": finalConfig = { accessKey: config.access_key || "", secretKey: config.secret_key || "", region: config.region || "us-east-1", service: config.service || "execute-api" }; break;
+    case "awsSignature": finalConfig = { accessKey: config.access_key || "", secretKey: config.secret_key || "", sessionToken: config.session_token || "", region: config.region || "us-east-1", service: config.service || "execute-api" }; break;
   }
 
   return { enabled: true, type: mappedType, config: finalConfig };

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Clock, Copy, Check, Search, RotateCcw, Zap, ChevronDown, ChevronRight, Loader2, RefreshCw, FileText, X, Paperclip, AlertTriangle, ChevronsUpDown, ChevronsDownUp, Download, Trash2, Square, CheckSquare, MoreHorizontal } from 'lucide-react';
+import { HistoryCommitChip, matchesCommit } from './HistoryCommitChip';
 import { useHistoryStore } from '../historyStore';
 import { readAllHistory, clearAllHistory, removeEntriesFromHistory, checkAttachmentChanges, AttachmentChange } from '../historyManager';
 import { FileAttachmentMeta, HistoryEntryWithFile } from '../types';
@@ -332,7 +333,7 @@ const EntryRow: React.FC<EntryRowProps> = ({ entry, query, copiedId, projectPath
             ? 'border-active'
             : 'border-border hover:border-border/80 hover:bg-muted/30'
         }`}
-      onClick={() => { if (isSelecting) { onToggleSelect(entry.id); } else { setExpanded((v) => !v); } }}
+      onClick={() => { if (isSelecting) { onToggleSelect(entry.id); } else { onReplay(entry); } }}
     >
       <div className="px-3 pt-2.5 pb-2">
         {/* Method + status + time */}
@@ -348,6 +349,7 @@ const EntryRow: React.FC<EntryRowProps> = ({ entry, query, copiedId, projectPath
           <span className={`text-xs font-mono font-semibold ${statusBadge(entry.response.status, entry.response.error)}`}>
             {status}
           </span>
+          <HistoryCommitChip git={entry.git} />
           {attachmentChanges.length > 0 && (
             <Tip
               label={attachmentChanges.map((c) => `${c.name}: ${c.status}`).join('\n')}
@@ -676,6 +678,7 @@ export const GlobalHistorySidebar: React.FC = () => {
         const file = (e.filePath ?? '').toLowerCase();
         if (url.includes(q) || method.includes(q) || file.includes(q)) return true;
         if (String(e.response.status ?? '').includes(q)) return true;
+        if (matchesCommit(e.git, q)) return true;
         if (e.request.fileAttachments?.some(
           (a) => a.name.toLowerCase().includes(q) || a.key.toLowerCase().includes(q),
         )) return true;
@@ -925,7 +928,8 @@ export const GlobalHistorySidebar: React.FC = () => {
     try {
       const filePathToIds = new Map<string, string[]>();
       for (const entry of allEntries) {
-        if (selectedIds.has(entry.id) && entry.filePath) {
+        // filePath is '' for requests run from unsaved tabs — still delete them.
+        if (selectedIds.has(entry.id) && entry.filePath !== undefined) {
           const ids = filePathToIds.get(entry.filePath) ?? [];
           ids.push(entry.id);
           filePathToIds.set(entry.filePath, ids);
@@ -980,7 +984,7 @@ export const GlobalHistorySidebar: React.FC = () => {
           <Search size={11} className="absolute left-2 top-1/2 -translate-y-1/2 text-comment/70 pointer-events-none" />
           <input
             type="text"
-            placeholder="Search URL, method, file…"
+            placeholder="Search URL, method, file, commit…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onClick={(e) => e.stopPropagation()}

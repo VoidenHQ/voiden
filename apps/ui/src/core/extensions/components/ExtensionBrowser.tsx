@@ -11,6 +11,7 @@ import {
   useUpdateExtension,
 } from "@/core/extensions/hooks";
 import { useQueryClient } from "@tanstack/react-query";
+import { useGetPanelTabs } from "@/core/layout/hooks";
 import type { Extension } from "@/types";
 import { cn } from "@/core/lib/utils";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
@@ -87,6 +88,8 @@ const ExtensionItem = ({ extension }: { extension: Extension }) => {
   const uninstallMutation = useUninstallExtension();
   const toggleEnabledMutation = useSetExtensionEnabled();
   const openExtensionDetailsMutation = useOpenExtensionDetails();
+  const { data: mainTabs } = useGetPanelTabs("main");
+  const isOpen = mainTabs?.activeTabId === `extensionDetails-${extension.id}`;
   const updateMutation = useUpdateExtension();
   const queryClient = useQueryClient();
   const { pluginErrors, coreUpdateInfo, installingCorePlugins, setInstallingPlugin, setCoreUpdateInfo } = usePluginStore();
@@ -354,8 +357,10 @@ const ExtensionItem = ({ extension }: { extension: Extension }) => {
     <div
       className={cn(
         "group mx-2 my-2 rounded-xl border border-border bg-panel/80 hover:bg-panel cursor-pointer transition-colors shadow-sm hover:shadow-md",
-        !extension.enabled && isInstalled && "opacity-70"
+        !extension.enabled && isInstalled && "opacity-70",
+        isOpen && "border-accent/50 bg-panel shadow-md"
       )}
+      aria-current={isOpen ? "true" : undefined}
       onClick={() => openExtensionDetailsMutation.mutate(extension)}
     >
       <div className="p-2 flex gap-3 items-start">

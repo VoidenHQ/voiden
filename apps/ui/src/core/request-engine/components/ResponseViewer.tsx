@@ -437,6 +437,11 @@ export const ResponseViewer = forwardRef<ResponseViewerHandle, ResponseViewerPro
         .request-headers-node .header-bar button {
           cursor: pointer !important;
         }
+        /* Copy / Download stay visible. The REST API plugin hides them until hover,
+           which makes them hard to find. */
+        .response-body-node .header-bar .response-body-actions {
+          opacity: 1 !important;
+        }
         /* Full width response blocks with top spacing */
         .response-body-node,
         .response-headers-node {
