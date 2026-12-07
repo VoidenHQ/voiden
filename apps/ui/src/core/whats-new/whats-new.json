@@ -1,6 +1,32 @@
 {
   "releases": [
     {
+      "version": "2.5.0",
+      "date": "December 2026",
+      "whatsnew": [
+        {
+          "icon": "🔐",
+          "title": "Client Certificates (mTLS)",
+          "description": "Call APIs that require a client certificate over HTTP, WebSocket or gRPC. Add PEM or PFX profiles in Settings, and Voiden picks the right one for each host, or lets you choose per request."
+        },
+        {
+          "icon": "⏪",
+          "title": "Run and Compare Old Versions",
+          "description": "Run a .void file exactly as it was at an old commit against today's API, then compare its responses with the current file side by side — status, timing, headers and body."
+        },
+        {
+          "icon": "🔑",
+          "title": "More Auth Types",
+          "description": "Sign requests with AWS Signature V4, Hawk, Digest or NTLM, so you can call AWS services and enterprise APIs without hand-building headers."
+        },
+        {
+          "icon": "🛡️",
+          "title": "Security Updates and Fixes",
+          "description": "Dependency updates that resolve 82 security advisories, plus a ⋯ menu on every tab, history entries tagged with their commit, and smoother loading of large files."
+        }
+      ]
+    },
+    {
       "version": "2.5.0-beta.2",
       "date": "December 2026",
       "whatsnew": [

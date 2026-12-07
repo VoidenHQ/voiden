@@ -1,5 +1,48 @@
 [
   {
+    "version": "v2.5.0",
+    "date": "07/12/2026",
+    "title": "Stable: Client Certificates, Old-Version Runs and Advanced Auth",
+    "description": "Stable release rolling up v2.5.0-beta.1 and beta.2: client certificates (mTLS) for HTTP, WebSocket and gRPC, Compare mode for two runs of a request, running a .void file as it was at an old commit, AWS Signature V4, Hawk, Digest and NTLM auth, and dependency updates that resolve 82 security advisories.",
+    "icon": "Rocket",
+    "iconColor": "text-cyan-400",
+    "bgColor": "bg-gradient-to-br from-slate-900 to-cyan-950",
+    "changes": {
+      "Added": [
+        "Client certificates (mTLS) for HTTP and WebSocket requests, matched to hosts from .voiden/certificates.yaml (#635) — contributed by [@officialasishkumar](https://github.com/officialasishkumar)",
+        "Client certificate profiles can be added and edited in Settings, with PEM or PFX files and an optional CA",
+        "gRPC requests can present a client certificate too",
+        "Each request can pick a certificate profile, use auto matching or turn certificates off",
+        "Compare two runs of a request side by side in the response panel: status, timing, headers and body",
+        "Body changes can be viewed by JSON key, side by side or inline, with a Hide noise toggle for timestamps and request IDs",
+        "Run a .void file as it was at an old commit from Commit History, against today's API and environment (#641)",
+        "Compare with current runs an old version and the current file, then opens Compare on each request",
+        "Pick a single request to run and compare from an old version, matched to the same request in the current file",
+        "AWS Signature V4, Hawk, Digest and NTLM authentication for HTTP requests (#648)",
+        "History entries show the commit their .void file ran at (#643) — contributed by [@officialasishkumar](https://github.com/officialasishkumar)",
+        "Each tab has a ⋯ actions menu, and the tab switcher lists all open tabs with a count (#650) — contributed by [@JagmeetSinghbhullar](https://github.com/JagmeetSinghbhullar)",
+        "A \"Cannot edit in read-only editor\" hint when typing into a read-only editor such as the response body (#653) — contributed by [@Kajal937](https://github.com/Kajal937)",
+        "Plugins can register request executors for their own protocols"
+      ],
+      "Improved": [
+        "The response panel shows the real TLS details of the connection",
+        "Compare keeps its runs per request and flags runs that hit a different endpoint",
+        "The client certificate passphrase is masked in Settings",
+        "The certificate dialog asks before discarding unsaved changes",
+        "Response Copy and Download buttons are always visible (#653) — contributed by [@Kajal937](https://github.com/Kajal937)",
+        "The open extension is highlighted in the extension browser (#653) — contributed by [@Kajal937](https://github.com/Kajal937)",
+        "Dependency updates resolve 82 security advisories, including cross-spawn, tar, ws and undici (#669)"
+      ],
+      "Fixed": [
+        "certificates.yaml stays local and out of Git",
+        "An unset {{variable}} in a certificate path or passphrase now shows a clear error",
+        "Failed runs show their status in red in Compare, without overlapping text or misleading deltas",
+        "Requests from unsaved tabs or with no project open are saved to Global History (#644) — contributed by [@JagmeetSinghbhullar](https://github.com/JagmeetSinghbhullar)",
+        "Large .void files no longer flash their text while loading"
+      ]
+    }
+  },
+  {
     "version": "v2.5.0-beta.2",
     "date": "02/12/2026",
     "title": "Run Old Versions and Advanced Auth",
