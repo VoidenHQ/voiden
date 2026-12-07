@@ -67,14 +67,14 @@
     "testing-library": "^0.0.2"
   },
   "resolutions": {
-    "@electron/node-gyp": "npm:10.2.0-electron.1",
+    "@electron/node-gyp": "patch:@electron/node-gyp@npm%3A10.2.0-electron.1#~/.yarn/patches/@electron-node-gyp-npm-10.2.0-electron.1-d7698dbc6c.patch",
     "fast-xml-parser": "^5.12.1",
     "form-data": "^4.0.6",
     "pbkdf2": "^3.1.7",
     "sha.js": "^2.4.12",
     "jsonpath-plus": ">=10.3.0",
     "rollup": ">=4.38.0",
-    "tar": "^7.5.24",
+    "tar": "^8.0.2",
     "linkifyjs": ">=4.1.1",
     "flatted": ">=3.3.2",
     "undici": "^7.30.1",
@@ -154,6 +154,8 @@
     "app-builder-lib": ">=26.15.0",
     "appdmg@npm:^0.6.4": "patch:appdmg@npm%3A0.6.6#~/.yarn/patches/appdmg-npm-0.6.6-4054c7e0c9.patch",
     "body-parser@^2.2.1": "2.4.0",
-    "zod@^3.22.4": "^4.6.6"
+    "zod@^3.22.4": "^4.6.6",
+    "node-gyp@npm:latest": "patch:node-gyp@npm%3A12.4.0#~/.yarn/patches/node-gyp-npm-12.4.0-f7babd45bd.patch",
+    "node-gyp@npm:^12.2.0": "patch:node-gyp@npm%3A12.4.0#~/.yarn/patches/node-gyp-npm-12.4.0-f7babd45bd.patch"
   }
 }
