@@ -55,7 +55,7 @@ let
       rm $out/.gitignore
     '';
     outputHashMode = "recursive";
-    outputHash = "sha512-jKce5AUpD6aVaBa7Wr1Y5hfU0H5ITRArhnlYnb3lyfdEYOKh1Id5BeYcNPo74RYfOk/N9/uOjs2yizqpQ9aDpw==";
+    outputHash = "sha512-I3VTB0XjzWc4aSlMOQmFkvzgI16njSziwcvWmlBEkBiB+3XpujtFUBABg/TYx//klKfmwK4nu5kAtzVVMNu/og==";
   };
 
   # Main project derivation.

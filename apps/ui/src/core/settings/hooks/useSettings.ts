@@ -111,6 +111,10 @@ function validateSettings(settings: UserSettings): UserSettings {
     validated.editor.pending_tabs = false;
   }
 
+  if (typeof validated.editor.vim_mode !== 'boolean') {
+    validated.editor.vim_mode = false;
+  }
+
   // Validate request timeout
   if (typeof validated.requests?.timeout !== 'number' || validated.requests.timeout < 0) {
     if (!validated.requests) {
@@ -304,6 +308,7 @@ export type UserSettings = {
     code_block_max_lines: number; // 0 = unlimited
     block_overview: boolean;
     pending_tabs: boolean;
+    vim_mode: boolean;
   };
   requests: {
     disable_tls_verification: boolean;
