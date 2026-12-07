@@ -284,6 +284,42 @@ function replaceTemplateExpressions(
 
 
 /**
+ * Evaluates capture rows ({{$res.body.token}}, {{$req.headers.X}}, mixed text)
+ * against a request/response pair and returns the captured values by key.
+ * Pure: nothing is written. saveRuntimeVariables persists the result; the
+ * load-test plugin keeps it per virtual user instead.
+ */
+export function evaluateCaptures(
+    captureArray: RuntimeVariable[],
+    reqObject: RequestObject | undefined,
+    resObject: ResponseObject,
+): Record<string, any> {
+    // Process capture array and extract values
+    const newVariables: Record<string, any> = {};
+
+    for (const capture of captureArray) {
+        if (!capture.enabled) continue;
+
+        const trimmedValue = capture.value.trim();
+        const isSingleTemplate = trimmedValue.match(/^\{\{\s*\$\w+\.[^}]+\s*\}\}$/);
+
+        if (isSingleTemplate) {
+            let extractedValue = extractTemplateValue(capture.value, reqObject, resObject);
+            if (typeof extractedValue === 'string') {
+                const parsed = safeJsonParse(extractedValue);
+                if (typeof parsed === 'object' && parsed !== null) extractedValue = parsed;
+            }
+            newVariables[capture.key] = (extractedValue !== undefined && extractedValue !== null) ? extractedValue : null;
+        } else {
+            const processedValue = replaceTemplateExpressions(capture.value, reqObject, resObject);
+            newVariables[capture.key] = (processedValue && processedValue.trim() !== '') ? processedValue : "";
+        }
+    }
+
+    return newVariables;
+}
+
+/**
  * Saves runtime variables scoped to the currently active environment.
  * Fetches the authoritative env key from the main process first so both
  * read and write target the exact same bucket.
@@ -295,27 +331,7 @@ export async function saveRuntimeVariables(
     path: string,
 ): Promise<void> {
     try {
-        // Process capture array and extract values
-        const newVariables: Record<string, any> = {};
-
-        for (const capture of captureArray) {
-            if (!capture.enabled) continue;
-
-            const trimmedValue = capture.value.trim();
-            const isSingleTemplate = trimmedValue.match(/^\{\{\s*\$\w+\.[^}]+\s*\}\}$/);
-
-            if (isSingleTemplate) {
-                let extractedValue = extractTemplateValue(capture.value, reqObject, resObject);
-                if (typeof extractedValue === 'string') {
-                    const parsed = safeJsonParse(extractedValue);
-                    if (typeof parsed === 'object' && parsed !== null) extractedValue = parsed;
-                }
-                newVariables[capture.key] = (extractedValue !== undefined && extractedValue !== null) ? extractedValue : null;
-            } else {
-                const processedValue = replaceTemplateExpressions(capture.value, reqObject, resObject);
-                newVariables[capture.key] = (processedValue && processedValue.trim() !== '') ? processedValue : "";
-            }
-        }
+        const newVariables = evaluateCaptures(captureArray, reqObject, resObject);
 
         // Get the active environment key first, then merge into the correct bucket
         const activeEnvKey = await window.electron?.variables.getActiveEnvKey();
@@ -379,7 +395,7 @@ function replaceProcessVariables(text: string, variables: Record<string, any>, p
  * Loads process variables merged for the currently active env.
  * Main process resolves the active env key, so no renderer-side lookup needed.
  */
-async function loadProcessVariables(): Promise<Record<string, any>> {
+export async function loadProcessVariables(): Promise<Record<string, any>> {
     try {
         return await window.electron?.variables.readMerged() ?? {};
     } catch (error: any) {
@@ -388,6 +404,122 @@ async function loadProcessVariables(): Promise<Record<string, any>> {
         }
         return {};
     }
+}
+
+/**
+ * Replaces {{process.<variable>}} expressions throughout a request state with
+ * values from `processVariables`. Mutates and returns `requestState`.
+ * Unknown variables are left as-is so the unresolved-variable gate catches them.
+ */
+export function applyProcessVariables(requestState: any, processVariables: Record<string, any>): any {
+    // Replace in URL
+    if (requestState.url) {
+        const originalUrl = requestState.url;
+        requestState.url = replaceProcessVariables(requestState.url, processVariables);
+    }
+
+    // Replace in headers
+    if (requestState.headers) {
+        requestState.headers = requestState.headers.map((header: any) => ({
+            ...header,
+            key: header.key ? replaceProcessVariables(header.key, processVariables) : header.key,
+            value: replaceProcessVariables(header.value, processVariables),
+        }));
+    }
+
+    // Replace in cookies. Cookies stay as individual rows until the secure
+    // executor so optional rows can be omitted independently.
+    if (requestState.cookies) {
+        requestState.cookies = requestState.cookies.map((cookie: any) => ({
+            ...cookie,
+            key: cookie.key ? replaceProcessVariables(cookie.key, processVariables) : cookie.key,
+            value: cookie.value ? replaceProcessVariables(cookie.value, processVariables) : cookie.value,
+        }));
+    }
+
+    // Replace in query parameters
+    if (requestState.queryParams) {
+        requestState.queryParams = requestState.queryParams.map((param: any) => ({
+            ...param,
+            key: param.key ? replaceProcessVariables(param.key, processVariables) : param.key,
+            value: param.value ? replaceProcessVariables(param.value, processVariables) : param.value,
+        }));
+    }
+
+    // Replace in path parameters
+    if (requestState.pathParams) {
+        requestState.pathParams = requestState.pathParams.map((param: any) => ({
+            ...param,
+            value: param.value ? replaceProcessVariables(param.value, processVariables) : param.value,
+        }));
+    }
+
+    // Replace in request body
+    if (requestState.body) {
+        const originalBody = requestState.body;
+
+        // Handle both string and object bodies
+        if (typeof requestState.body === 'string') {
+            // Check if body is a single template - if so, preserve the actual type
+            const trimmedBody = requestState.body.trim();
+            const isSingleTemplate = trimmedBody.match(/^\{\{\s*process\.([^}]+)\s*\}\}$/);
+
+            if (isSingleTemplate) {
+                // Single template - preserve object type
+                const replacedValue = replaceProcessVariables(requestState.body, processVariables, true);
+
+                // If it's an object/array, we're done
+                if (typeof replacedValue === 'object') {
+                    requestState.body = replacedValue;
+                } else {
+                    // If it's a primitive, convert to string
+                    requestState.body = String(replacedValue);
+                }
+            } else {
+                // Multiple templates or mixed text - use string replacement
+                requestState.body = replaceProcessVariables(requestState.body, processVariables);
+            }
+        } else if (typeof requestState.body === 'object') {
+            // Body is already parsed as JSON, stringify -> replace -> parse back
+            const bodyString = stringifyJsonSafe(requestState.body);
+            const replacedString = replaceProcessVariables(bodyString, processVariables);
+            try {
+                requestState.body = parseJsonSafe(replacedString);
+            } catch (e) {
+                // If parsing fails, keep as string
+                requestState.body = replacedString;
+            }
+        }
+    }
+
+    // Replace in body params (for multipart/form-data and url-encoded)
+    if (requestState.bodyParams) {
+        requestState.bodyParams = requestState.bodyParams.map((param: any) => {
+            if (!param.value) return param;
+
+            // Check if value is a single template
+            const trimmedValue = param.value.trim();
+            const isSingleTemplate = trimmedValue.match(/^\{\{\s*process\.([^}]+)\s*\}\}$/);
+
+            if (isSingleTemplate) {
+                // Single template - get actual value
+                const replacedValue = replaceProcessVariables(param.value, processVariables, true);
+
+                // Convert to string for form params (they're always strings in HTTP)
+                return {
+                    ...param,
+                    value: (typeof replacedValue === 'object' && !replacedValue?.isLosslessNumber) ? stringifyJsonSafe(replacedValue) : String(replacedValue),
+                };
+            } else {
+                // Multiple templates or mixed text
+                return {
+                    ...param,
+                    value: replaceProcessVariables(param.value, processVariables),
+                };
+            }
+        });
+    }
+    return requestState;
 }
 
 /**
@@ -405,114 +537,7 @@ export async function preSendProcessHook(requestState: any): Promise<any> {
             return requestState;
         }
 
-        // Replace in URL
-        if (requestState.url) {
-            const originalUrl = requestState.url;
-            requestState.url = replaceProcessVariables(requestState.url, processVariables);
-        }
-
-        // Replace in headers
-        if (requestState.headers) {
-            requestState.headers = requestState.headers.map((header: any) => ({
-                ...header,
-                key: header.key ? replaceProcessVariables(header.key, processVariables) : header.key,
-                value: replaceProcessVariables(header.value, processVariables),
-            }));
-        }
-
-        // Replace in cookies. Cookies stay as individual rows until the secure
-        // executor so optional rows can be omitted independently.
-        if (requestState.cookies) {
-            requestState.cookies = requestState.cookies.map((cookie: any) => ({
-                ...cookie,
-                key: cookie.key ? replaceProcessVariables(cookie.key, processVariables) : cookie.key,
-                value: cookie.value ? replaceProcessVariables(cookie.value, processVariables) : cookie.value,
-            }));
-        }
-
-        // Replace in query parameters
-        if (requestState.queryParams) {
-            requestState.queryParams = requestState.queryParams.map((param: any) => ({
-                ...param,
-                key: param.key ? replaceProcessVariables(param.key, processVariables) : param.key,
-                value: param.value ? replaceProcessVariables(param.value, processVariables) : param.value,
-            }));
-        }
-
-        // Replace in path parameters
-        if (requestState.pathParams) {
-            requestState.pathParams = requestState.pathParams.map((param: any) => ({
-                ...param,
-                value: param.value ? replaceProcessVariables(param.value, processVariables) : param.value,
-            }));
-        }
-
-        // Replace in request body
-        if (requestState.body) {
-            const originalBody = requestState.body;
-
-            // Handle both string and object bodies
-            if (typeof requestState.body === 'string') {
-                // Check if body is a single template - if so, preserve the actual type
-                const trimmedBody = requestState.body.trim();
-                const isSingleTemplate = trimmedBody.match(/^\{\{\s*process\.([^}]+)\s*\}\}$/);
-
-                if (isSingleTemplate) {
-                    // Single template - preserve object type
-                    const replacedValue = replaceProcessVariables(requestState.body, processVariables, true);
-
-                    // If it's an object/array, we're done
-                    if (typeof replacedValue === 'object') {
-                        requestState.body = replacedValue;
-                    } else {
-                        // If it's a primitive, convert to string
-                        requestState.body = String(replacedValue);
-                    }
-                } else {
-                    // Multiple templates or mixed text - use string replacement
-                    requestState.body = replaceProcessVariables(requestState.body, processVariables);
-                }
-            } else if (typeof requestState.body === 'object') {
-                // Body is already parsed as JSON, stringify -> replace -> parse back
-                const bodyString = stringifyJsonSafe(requestState.body);
-                const replacedString = replaceProcessVariables(bodyString, processVariables);
-                try {
-                    requestState.body = parseJsonSafe(replacedString);
-                } catch (e) {
-                    // If parsing fails, keep as string
-                    requestState.body = replacedString;
-                }
-            }
-        }
-
-        // Replace in body params (for multipart/form-data and url-encoded)
-        if (requestState.bodyParams) {
-            requestState.bodyParams = requestState.bodyParams.map((param: any) => {
-                if (!param.value) return param;
-
-                // Check if value is a single template
-                const trimmedValue = param.value.trim();
-                const isSingleTemplate = trimmedValue.match(/^\{\{\s*process\.([^}]+)\s*\}\}$/);
-
-                if (isSingleTemplate) {
-                    // Single template - get actual value
-                    const replacedValue = replaceProcessVariables(param.value, processVariables, true);
-
-                    // Convert to string for form params (they're always strings in HTTP)
-                    return {
-                        ...param,
-                        value: (typeof replacedValue === 'object' && !replacedValue?.isLosslessNumber) ? stringifyJsonSafe(replacedValue) : String(replacedValue),
-                    };
-                } else {
-                    // Multiple templates or mixed text
-                    return {
-                        ...param,
-                        value: replaceProcessVariables(param.value, processVariables),
-                    };
-                }
-            });
-        }
-        return requestState;
+        return applyProcessVariables(requestState, processVariables);
     } catch (error) {
         console.error('Error in preSendProcessHook:', error);
         return requestState
