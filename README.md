@@ -109,7 +109,7 @@ AI Friendly:
 
 ## Install
 
-**Current version:** `2.3.3` (stable)
+**Current version:** `2.4.1` (stable)
 
 Download installers for macOS, Windows, and Linux from [voiden.md/download](https://voiden.md/download).
 Direct downloads are available for Apple Silicon and Intel macOS, Windows `.exe`, and Linux `.deb`, `.rpm`, and `.AppImage` builds.
@@ -142,7 +142,7 @@ brew install voiden@beta
 winget
 
 ```powershell
-winget install Voiden
+winget install --id Voiden.Voiden -e
 ```
 
 Chocolatey
@@ -153,7 +153,7 @@ choco install voiden
 
 ```powershell
 # beta (winget)
-winget install Voiden.Voiden-Beta
+winget install --id Voiden.Voiden-Beta -e
 ```
 
 #### Linux
