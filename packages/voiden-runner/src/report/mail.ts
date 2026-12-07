@@ -26,7 +26,7 @@ function esc(s: unknown): string {
 
 function fmtMs(ms: number): string {
   if (ms <= 0) return ''
-  return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(2)}s`
+  return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(2)}s`
 }
 
 function fmtBytes(bytes: number | undefined): string {

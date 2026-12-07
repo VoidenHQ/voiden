@@ -208,6 +208,22 @@ function blocksToDoc(blocks: any[]): any {
 
 // ─── PipelineResponse → RunResult ────────────────────────────────────────────
 
+/**
+ * Fill {{KEY}} / {{process.KEY}} in a raw block value for display only, so a
+ * request that failed before the pipeline resolved it (e.g. connection refused)
+ * shows the URL it actually tried. Unknown keys stay as {{KEY}}, which still
+ * points at a missing variable.
+ */
+function fillVarsForDisplay(text: string, env: Record<string, string>, runtimeVars: Record<string, any>): string {
+  return text.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (match, key: string) => {
+    if (key.startsWith('process.')) {
+      const v = runtimeVars[key.slice('process.'.length)]
+      return v === undefined ? match : String(v)
+    }
+    return env[key] ?? match
+  })
+}
+
 function toRunResult(response: PipelineResponse, url: string, startMs: number): RunResult {
   const durationMs = response.elapsedTime ?? (Date.now() - startMs)
 
@@ -411,7 +427,7 @@ export async function runVoidFile(
         result: {
           protocol:       'rest',
           method:         raw.method,
-          url:            raw.url,
+          url:            fillVarsForDisplay(raw.url, env, runtimeVars),
           success:        false,
           durationMs:     Date.now() - startMs,
           error:          err?.message ?? String(err),
@@ -427,7 +443,7 @@ export async function runVoidFile(
     // If the request failed before it was sent (empty URL / no requestMeta),
     // fill in the raw block values so the CLI can show what was attempted.
     if (!runResult.success && !runResult.url && raw.url) {
-      runResult.url    = raw.url
+      runResult.url    = fillVarsForDisplay(raw.url, env, runtimeVars)
       runResult.method = runResult.method ?? raw.method
       if (!runResult.requestHeaders && Object.keys(raw.headers).length) {
         runResult.requestHeaders = raw.headers
