@@ -291,6 +291,162 @@ function buildBaseResponseFromPipeline(
   };
 }
 
+export interface PreparedSecureRequest {
+  requestState: any;
+  metadata: Record<string, any>;
+  isSpecialProtocol: boolean;
+}
+
+/**
+ * Runs the UI side of the hybrid pipeline (protocol conversion, auth header
+ * merge, Pre-processing / Request compilation / Pre-send hooks) and returns
+ * the request state exactly as it would be handed to Electron's sendSecure.
+ *
+ * Split out of sendRequestHybrid so callers that send the same request many
+ * times (e.g. the load-test plugin) can prepare it once and call sendSecure
+ * directly, without re-running hooks or post-processing on every send.
+ */
+export interface PrepareOptions {
+  /**
+   * Leave {{process.<name>}} placeholders in place instead of filling them from
+   * the shared runtime variables, so the caller can fill them per send (the
+   * load-test plugin does this per virtual user, with applyProcessVariables).
+   */
+  keepProcessVariables?: boolean;
+  /**
+   * Leave {{VAR}} environment placeholders unresolved: the file's environment
+   * is not applied while building. For exports that must not contain values
+   * (the load-test plugin's k6 script). Such a request is not meant to be sent.
+   */
+  keepEnvVariables?: boolean;
+}
+
+export async function prepareSecureRequestState(
+  request: any,
+  editor: Editor,
+  requestFilePath?: string,
+  options: PrepareOptions = {},
+): Promise<PreparedSecureRequest> {
+  const metadata: Record<string, any> = {};
+  let requestState = request;
+  console.log('[sendRequestHybrid] input method:', request.method, 'protocolType:', request.protocolType);
+  // Convert Request to RestApiRequestState
+  if (request.protocolType === 'rest') {
+    requestState = await convertToRestApiRequestState(request, requestFilePath);
+    console.log('[sendRequestHybrid] after convert method:', requestState.method);
+  } else if (request.protocolType === 'graphql' || request.protocolType === 'mcp') {
+    // Merge auth into headers (same logic as REST via getHeaders) — every
+    // protocol besides REST (which gets this via convertToRestApiRequestState)
+    // builds `headers` as a plain array already, so this merge is identical
+    // regardless of which one it is.
+    const mergedHeaders = await getHeaders(request.headers || [], request.auth, requestFilePath);
+    // REST gets `params`→`queryParams` / `path_params`→`pathParams` renamed
+    // by convertToRestApiRequestState above; GraphQL/MCP skip that function
+    // entirely, so without this, requestState.queryParams stays undefined
+    // and secureRequest.ts's `requestState.queryParams ?? []` silently
+    // treats any query-table/path-table block in the doc as empty.
+    const queryParamsArray = (request.params || [])
+      .filter((p: any) => p.enabled)
+      .map((p: any) => ({
+        key: p.key,
+        value: p.value,
+        enabled: p.enabled,
+        omitIfUnresolved: p.omitIfUnresolved === true,
+      }));
+    if (request.auth?.enabled && request.auth?.config) {
+      if (request.auth.type === 'api-key' && request.auth.config.in === 'query' && request.auth.config.key) {
+        queryParamsArray.push({
+          key: request.auth.config.key,
+          value: request.auth.config.value || '',
+          enabled: true,
+          omitIfUnresolved: false,
+        });
+      } else if (request.auth.type === 'oauth2' && request.auth.config.addTokenTo === 'query' && request.auth.config.accessToken) {
+        queryParamsArray.push({
+          key: 'access_token',
+          value: request.auth.config.accessToken,
+          enabled: true,
+          omitIfUnresolved: false,
+        });
+      }
+    }
+    const pathParamsArray = (request.path_params || [])
+      .filter((p: any) => p.enabled)
+      .map((p: any) => ({ key: p.key, value: p.value, enabled: p.enabled }));
+
+    requestState = { ...request, headers: mergedHeaders, queryParams: queryParamsArray, pathParams: pathParamsArray };
+  }
+
+  const url = requestState.url.toLowerCase();
+  const isWebSocket = url.startsWith('ws://') || url.startsWith('wss://');
+  const isGrpc = url.startsWith('grpc://') || url.startsWith('grpcs://');
+  const isGraphQLSubscription = request.protocolType === 'graphql' && request.operationType === 'subscription';
+  const isSpecialProtocol = isWebSocket || isGrpc || isGraphQLSubscription;
+
+  // ========================================
+  // UI PROCESS - Stage 1: Pre-processing
+  // ========================================
+  // Carried on the request itself so hooks never have to guess which file they
+  // belong to when several requests run at once.
+  if (requestFilePath) {
+    requestState.metadata = { ...requestState.metadata, requestFilePath };
+  }
+
+  let preProcessingCancelled = false;
+  await hookRegistry.executeHooks(PipelineStage.PreProcessing, {
+    editor,
+    requestState,
+    cancel: () => {
+      preProcessingCancelled = true;
+    },
+  });
+
+  if (preProcessingCancelled) {
+    throw new Error("Request cancelled during pre-processing");
+  }
+
+  // ========================================
+  // UI PROCESS - Stage 2: Request compilation
+
+  // ========================================
+  // Note: In future, this stage will compile from editor nodes
+  // For now, we're using the Request object from getRequest()
+
+  await hookRegistry.executeHooks(PipelineStage.RequestCompilation, {
+    editor,
+    requestState,
+    auth: request.auth,
+    addHeader: (key: string, value: string) => {
+      requestState.headers.push({ key, value, enabled: true });
+    },
+    addQueryParam: (key: string, value: string) => {
+      requestState.queryParams.push({ key, value, enabled: true });
+    },
+  });
+
+  if (!options.keepProcessVariables) {
+    requestState = await preSendProcessHook(requestState);
+  }
+  // ========================================
+  // UI PROCESS - Stage 5: Pre-send
+  // ========================================
+  await hookRegistry.executeHooks(PipelineStage.PreSend, {
+    requestState,
+    metadata,
+  });
+
+  if (requestState?.metadata?.scriptCancelled) {
+    const reason = requestState?.metadata?.preScriptError;
+    throw new Error(reason ? `Request cancelled by pre-request script: ${reason}` : "Request cancelled by pre-request script");
+  }
+
+  if (requestState?.metadata?.preScriptError) {
+    throw new Error(`Pre-request script error: ${requestState.metadata.preScriptError}`);
+  }
+
+  return { requestState, metadata, isSpecialProtocol };
+}
+
 /**
  * Execute request using hybrid pipeline architecture
  *
@@ -316,122 +472,13 @@ export async function sendRequestHybrid(
   }
 
   const startTime = performance.now();
-  const metadata: Record<string, any> = {};
+  let metadata: Record<string, any> = {};
 
   try {
-    let requestState = request;
-    console.log('[sendRequestHybrid] input method:', request.method, 'protocolType:', request.protocolType);
-    // Convert Request to RestApiRequestState
-    if (request.protocolType === 'rest') {
-      requestState = await convertToRestApiRequestState(request, requestFilePath);
-      console.log('[sendRequestHybrid] after convert method:', requestState.method);
-    } else if (request.protocolType === 'graphql' || request.protocolType === 'mcp') {
-      // Merge auth into headers (same logic as REST via getHeaders) — every
-      // protocol besides REST (which gets this via convertToRestApiRequestState)
-      // builds `headers` as a plain array already, so this merge is identical
-      // regardless of which one it is.
-      const mergedHeaders = await getHeaders(request.headers || [], request.auth, requestFilePath);
-      // REST gets `params`→`queryParams` / `path_params`→`pathParams` renamed
-      // by convertToRestApiRequestState above; GraphQL/MCP skip that function
-      // entirely, so without this, requestState.queryParams stays undefined
-      // and secureRequest.ts's `requestState.queryParams ?? []` silently
-      // treats any query-table/path-table block in the doc as empty.
-      const queryParamsArray = (request.params || [])
-        .filter((p: any) => p.enabled)
-        .map((p: any) => ({
-          key: p.key,
-          value: p.value,
-          enabled: p.enabled,
-          omitIfUnresolved: p.omitIfUnresolved === true,
-        }));
-      if (request.auth?.enabled && request.auth?.config) {
-        if (request.auth.type === 'api-key' && request.auth.config.in === 'query' && request.auth.config.key) {
-          queryParamsArray.push({
-            key: request.auth.config.key,
-            value: request.auth.config.value || '',
-            enabled: true,
-            omitIfUnresolved: false,
-          });
-        } else if (request.auth.type === 'oauth2' && request.auth.config.addTokenTo === 'query' && request.auth.config.accessToken) {
-          queryParamsArray.push({
-            key: 'access_token',
-            value: request.auth.config.accessToken,
-            enabled: true,
-            omitIfUnresolved: false,
-          });
-        }
-      }
-      const pathParamsArray = (request.path_params || [])
-        .filter((p: any) => p.enabled)
-        .map((p: any) => ({ key: p.key, value: p.value, enabled: p.enabled }));
-
-      requestState = { ...request, headers: mergedHeaders, queryParams: queryParamsArray, pathParams: pathParamsArray };
-    }
-
-    const url = requestState.url.toLowerCase();
-    const isWebSocket = url.startsWith('ws://') || url.startsWith('wss://');
-    const isGrpc = url.startsWith('grpc://') || url.startsWith('grpcs://');
-    const isGraphQLSubscription = request.protocolType === 'graphql' && request.operationType === 'subscription';
-    const isSpecialProtocol = isWebSocket || isGrpc || isGraphQLSubscription;
-
-    // ========================================
-    // UI PROCESS - Stage 1: Pre-processing
-    // ========================================
-    // Carried on the request itself so hooks never have to guess which file they
-    // belong to when several requests run at once.
-    if (requestFilePath) {
-      requestState.metadata = { ...requestState.metadata, requestFilePath };
-    }
-
-    let preProcessingCancelled = false;
-    await hookRegistry.executeHooks(PipelineStage.PreProcessing, {
-      editor,
-      requestState,
-      cancel: () => {
-        preProcessingCancelled = true;
-      },
-    });
-
-    if (preProcessingCancelled) {
-      throw new Error("Request cancelled during pre-processing");
-    }
-
-    // ========================================
-    // UI PROCESS - Stage 2: Request compilation
-
-    // ========================================
-    // Note: In future, this stage will compile from editor nodes
-    // For now, we're using the Request object from getRequest()
-
-    await hookRegistry.executeHooks(PipelineStage.RequestCompilation, {
-      editor,
-      requestState,
-      auth: request.auth,
-      addHeader: (key: string, value: string) => {
-        requestState.headers.push({ key, value, enabled: true });
-      },
-      addQueryParam: (key: string, value: string) => {
-        requestState.queryParams.push({ key, value, enabled: true });
-      },
-    });
-
-    requestState = await preSendProcessHook(requestState);
-    // ========================================
-    // UI PROCESS - Stage 5: Pre-send
-    // ========================================
-    await hookRegistry.executeHooks(PipelineStage.PreSend, {
-      requestState,
-      metadata,
-    });
-
-    if (requestState?.metadata?.scriptCancelled) {
-      const reason = requestState?.metadata?.preScriptError;
-      throw new Error(reason ? `Request cancelled by pre-request script: ${reason}` : "Request cancelled by pre-request script");
-    }
-
-    if (requestState?.metadata?.preScriptError) {
-      throw new Error(`Pre-request script error: ${requestState.metadata.preScriptError}`);
-    }
+    const prepared = await prepareSecureRequestState(request, editor, requestFilePath);
+    const requestState = prepared.requestState;
+    const isSpecialProtocol = prepared.isSpecialProtocol;
+    metadata = prepared.metadata;
 
     // ========================================
     // ELECTRON PROCESS - Stages 3, 4, 6, 7
