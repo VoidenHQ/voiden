@@ -95,7 +95,7 @@ voiden-runner run <paths...> [options]
 |---|---|
 | `-e, --env <path>` | Standard `.env` file (`KEY=VALUE`) — merged on top of system env |
 | `--env-var <k=v>` | Individual environment variable override (can be used multiple times) |
-| `--data <file>` | Run every file once per row of a `.csv` or `.json` data file, with that row's columns available as `{{column}}` — see [Data-driven runs](#data-driven-runs) |
+| `--data <file>` | Run every file once per row of a `.csv`, `.json` or `.yaml` data file, with that row's columns available as `{{data.<column>}}` — see [Data-driven runs](#data-driven-runs) |
 | `--bail` | Stop on first failure, exit 1 |
 | `--stop-on-failure` | Alias for `--bail` (shell `set -e` friendly) |
 | `--fail-on-error` | Run all files first, then exit 1 if any failed |
@@ -197,8 +197,7 @@ assertion expected values.
    (GitHub Actions secrets, GitLab CI variables, etc.) — always available, no
    flag needed
 2. **`--env` file** — standard `.env` file, overrides system variables
-3. **`--env-var` overrides** — per-run inline overrides
-4. **`--data` row** — the current row of a [data file](#data-driven-runs), highest priority
+3. **`--env-var` overrides** — per-run inline overrides, highest priority
 
 ### `--env` file format
 
@@ -326,13 +325,24 @@ in `get-profile.void`.
 
 ## Data-driven runs
 
-`--data <file>` repeats the run once per row of a data file: every `.void`
-file runs for row 1, then every file runs again for row 2, and so on. Each
-row's columns are available as `{{column}}` variables in URLs, headers, query
-params, bodies and auth, and in scripts as `voiden.env.get('column')`.
+A data-driven run goes through the files once per row of a data file: every
+`.void` file runs for row 1, then every file runs again for row 2, and so on.
+Each row's columns are read as `{{data.<column>}}` in URLs, headers, query
+params, bodies and auth.
+
+`--data <file>` sets the data file from the command line, for example to run
+the same files against a staging data set in CI. It is meant as an override:
+a `data` block that keeps the data in the `.void` file itself is planned
+([#656](https://github.com/VoidenHQ/voiden/issues/656)), and `--data` will
+replace a file's own data block for that run.
 
 ```bash
 voiden-runner run login.void get-profile.void --env .env.ci --data users.csv
+```
+
+```
+POST {{baseUrl}}/login
+{ "username": "{{data.username}}", "password": "{{data.password}}" }
 ```
 
 ### CSV
@@ -340,9 +350,9 @@ voiden-runner run login.void get-profile.void --env .env.ci --data users.csv
 The first line names the columns; every later line is one iteration.
 
 ```csv
-username,password,expectedName
-alice,s3cret,Alice Smith
-bob,"pa,ss",Bob Jones
+name,username,password
+Alice,alice,s3cret
+Bob,bob,"pa,ss"
 ```
 
 Standard CSV quoting applies: wrap a value in double quotes to include commas,
@@ -350,26 +360,52 @@ line breaks or quotes (written twice, `""`). Blank lines, and lines whose
 values are all empty, are skipped. Every row must have as many values as the
 header has columns.
 
+A column called `name` (in any letter case) or `__name__` labels the row in
+the output instead of being a value, so the rows above provide
+`{{data.username}}` and `{{data.password}}`.
+
 ### JSON
 
-An array with one object per iteration, the same format Postman and Newman use:
+An array with one object per iteration:
 
 ```json
 [
-  { "username": "alice", "userId": 1, "active": true },
-  { "username": "bob", "userId": 2, "active": false }
+  { "name": "Alice", "username": "alice", "userId": 1, "active": true },
+  { "name": "Bob", "variables": { "username": "bob", "userId": 2, "active": false } },
+  { "name": "Carol", "enabled": false, "username": "carol", "userId": 3 }
 ]
 ```
 
-Values that aren't strings are written as JSON, so `{{userId}}` becomes `1`
-and `{{active}}` becomes `true`.
+- `name` (or `__name__`) labels the row, as in CSV.
+- A row shaped `{ "name", "variables": { … } }` takes its values from
+  `variables`.
+- A row with `"enabled": false` is skipped.
+- Values that aren't strings are written as JSON, so `{{data.userId}}`
+  becomes `1` and `{{data.active}}` becomes `true`.
+
+### YAML
+
+A `.yaml` or `.yml` file holds the same list as JSON, with the same rules:
+
+```yaml
+- name: Alice
+  username: alice
+  userId: 1
+- name: Bob
+  variables:
+    username: bob
+    userId: 2
+```
 
 ### How it runs
 
-- A row's values override every other variable source (`--env`, `--profile`,
-  `--env-var` and the system environment), for that iteration only.
+- Row values are only read as `{{data.<column>}}`. They never change the
+  environment, so `{{KEY}}`, `--env`, `--profile` and `--env-var` work exactly
+  as they do without `--data`.
+- A `{{data.<column>}}` the row doesn't have is reported as an unresolved
+  variable, and the request isn't sent.
 - Values are substituted as-is. Inside a JSON body, quote string values
-  yourself (`"name": "{{username}}"`).
+  yourself (`"username": "{{data.username}}"`).
 - Runtime variables captured in one iteration (`{{process.KEY}}`) are still
   set in the next, the same way they carry over from file to file. With
   `--no-session`, nothing carries over.
@@ -380,7 +416,8 @@ and `{{active}}` becomes `true`.
 ### Output
 
 The terminal output groups results under `Iteration 1/3`, `Iteration 2/3`, …
-headings, and the summary adds a line counting passed and failed iterations:
+headings, followed by the row's label when it has one (`Iteration 1/3 · Alice`),
+and the summary adds a line counting passed and failed iterations:
 
 ```
 ────────────────────────────────────────────────────────────────

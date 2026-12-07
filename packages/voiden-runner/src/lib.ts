@@ -32,8 +32,11 @@ export { resolveCliEnv, resolveEnvProfile, discoverEnvProfiles, EnvCliOptsError 
 export type { EnvCliOpts, EnvProfileInfo } from './envProfiles.js'
 
 // Data-driven runs (`run --data <file>`) — shared with the bundled `voiden run`.
-export { loadIterationData, parseCsvIterationData, parseJsonIterationData, summarizeIterations } from './iterationData.js'
-export type { IterationRow, IterationSummary } from './iterationData.js'
+// iterationData.js only parses text, so it has no file system or CLI code.
+export { iterationDataFormat, parseIterationData, parseCsvIterationData, parseJsonIterationData, parseYamlIterationData, resolveDataVariables } from './iterationData.js'
+export type { IterationRow, IterationDataFormat } from './iterationData.js'
+export { loadIterationData, summarizeIterations } from './iterationRun.js'
+export type { IterationSummary } from './iterationRun.js'
 
 export type { RunResult, RunEntry, CliReportEntry } from './types.js'
 

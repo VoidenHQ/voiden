@@ -171,7 +171,7 @@ program
   )
   .option('-e, --env <path>', 'Path to a .env or .yaml file for variable substitution')
   .option('--environment <name>', 'Scope --env to one named environment in a multi-environment YAML file (e.g. "dev") instead of merging every environment in it together')
-  .option('--data <file>', 'Run every file once per row of a .csv or .json data file, with that row\'s columns available as {{column}} variables (they override --env)')
+  .option('--data <file>', 'Run every file once per row of a .csv, .json or .yaml data file, with that row\'s columns available as {{data.<column>}} variables')
   .option('--show-req', 'Print sent request headers and body for each request')
   .option('--show-res', 'Print response headers and body for each request')
   .option('--bail', 'Stop immediately on the first failure and exit 1')
@@ -196,8 +196,8 @@ program
       process.exit(2)
     }
 
-    // --data: every file runs once per row, with the row's columns layered
-    // over env — same as `voiden-runner run --data`.
+    // --data: every file runs once per row, with the row's columns available
+    // as {{data.<column>}} — same as `voiden-runner run --data`.
     let iterationRows: IterationRow[] | undefined
     if (opts.data) {
       try {
@@ -220,11 +220,10 @@ program
 
     outer: for (let iteration = 1; iteration <= iterationCount; iteration++) {
       const row = iterationRows?.[iteration - 1]
-      const iterationEnv = row ? { ...env, ...row } : env
       // Results only carry an iteration number when there is a data file.
       const rowNumber = row ? iteration : undefined
       for (const file of files) {
-        const { results } = await runVoidFile(file, { env: iterationEnv, runtimeVars, activePlugins })
+        const { results } = await runVoidFile(file, { env, data: row?.values, runtimeVars, activePlugins })
         for (const { label, result } of results) {
           summary.push({ file, iteration: rowNumber, label, success: result.success, error: result.error })
           allResults.push({ file, iteration: rowNumber, result })
@@ -239,7 +238,7 @@ program
     } else {
       allResults.forEach(({ file, iteration, result }, i) => {
         if (iteration !== undefined && iteration !== allResults[i - 1]?.iteration) {
-          printIterationHeader(iteration, iterationCount)
+          printIterationHeader(iteration, iterationCount, iterationRows?.[iteration - 1]?.name)
         }
         printRequestResult(result, file, i + 1, allResults.length, opts.showReq ?? false, opts.showRes ?? false, false)
       })

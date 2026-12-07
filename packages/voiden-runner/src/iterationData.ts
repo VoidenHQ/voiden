@@ -1,71 +1,75 @@
 /**
- * Iteration data for data-driven runs (`run --data <file>`).
+ * Iteration data for data-driven runs.
  *
  * A data file holds one row per iteration: a CSV file with a header row, or
- * a JSON file holding an array of objects (the same shape Postman and Newman
- * use for iteration data). The run repeats every .void file once per row,
- * with that row's columns available as `{{column}}` variables.
+ * a JSON or YAML file holding a list of objects. A row's values are read as
+ * `{{data.<column>}}` placeholders and are never mixed into the environment.
  *
- * Every value is a string, because that is what `{{...}}` substitution and
- * `voiden.env.get()` deal in. JSON values that aren't strings are written as
- * JSON (`42`, `true`, `null`, `{"a":1}`), so they can be dropped straight
- * into a JSON body.
+ * The rows follow the same rules as the Stitch plugin's data sources:
+ * - a `name` (or `__name__`) column or key labels the row and is not a value;
+ * - a JSON or YAML row with `"enabled": false` is skipped;
+ * - a JSON or YAML row shaped `{ name, variables: { … } }` takes its values
+ *   from `variables`.
+ *
+ * Every value is a string, because that is what `{{...}}` substitution deals
+ * in. JSON and YAML values that aren't strings are written as JSON (`42`,
+ * `true`, `null`, `{"a":1}`), so they can be dropped straight into a JSON body.
+ *
+ * This module only works on text, with no file system or CLI dependencies, so
+ * it can be shared with the app. The runner reads the data file in
+ * iterationRun.ts.
  */
 
-import { readFileSync } from 'fs'
-import { extname } from 'path'
-import type { RunEntry } from './types.js'
+import YAML from 'yaml'
 
-/** One data row: column (CSV) or key (JSON) name → value. */
-export type IterationRow = Record<string, string>
+/** One iteration's row of a data file. */
+export interface IterationRow {
+  /** The row's label, from its `name` or `__name__` column (or key). It is not one of `values`. */
+  name?: string
+  /** Column (CSV) or key (JSON, YAML) name → value, read as `{{data.<column>}}`. */
+  values: Record<string, string>
+}
 
-/** How many iterations ran, and how many of them passed or failed. */
-export interface IterationSummary {
-  total: number
-  passed: number
-  failed: number
+export type IterationDataFormat = 'csv' | 'json' | 'yaml'
+
+/**
+ * The data format a file name's extension stands for: `.csv`, `.json`, or
+ * `.yaml` / `.yml`. Returns undefined for any other extension.
+ */
+export function iterationDataFormat(fileName: string): IterationDataFormat | undefined {
+  const ext = /\.([^./\\]+)$/.exec(fileName)?.[1].toLowerCase()
+  if (ext === 'csv') return 'csv'
+  if (ext === 'json') return 'json'
+  if (ext === 'yaml' || ext === 'yml') return 'yaml'
+  return undefined
 }
 
 /**
- * Read a .csv or .json data file into its rows. Throws with a message naming
- * the file when it can't be read, has an unsupported extension, is malformed,
- * or holds no rows.
+ * Parse a data file's content in the given format. Throws with a message
+ * describing the problem (and, for CSV, its line) when the content is
+ * malformed or holds no rows to iterate over.
  */
-export function loadIterationData(filePath: string): IterationRow[] {
-  const ext = extname(filePath).toLowerCase()
-  if (ext !== '.csv' && ext !== '.json') {
-    throw new Error(`Unsupported data file "${filePath}": use a .csv or .json file`)
-  }
-
-  let content: string
-  try {
-    content = readFileSync(filePath, 'utf-8')
-  } catch (err: any) {
-    throw new Error(err?.code === 'ENOENT'
-      ? `Data file not found: ${filePath}`
-      : `Could not read data file "${filePath}": ${err?.message ?? String(err)}`)
-  }
-
-  try {
-    return ext === '.csv' ? parseCsvIterationData(content) : parseJsonIterationData(content)
-  } catch (err: any) {
-    throw new Error(`Invalid data file "${filePath}": ${err?.message ?? String(err)}`)
-  }
+export function parseIterationData(content: string, format: IterationDataFormat): IterationRow[] {
+  if (format === 'csv') return parseCsvIterationData(content)
+  if (format === 'json') return parseJsonIterationData(content)
+  return parseYamlIterationData(content)
 }
 
+const DATA_PREFIX = 'data.'
+
 /**
- * Count the iterations in a run's results. An iteration passes when every
- * request in it succeeded. Only iterations that ran are counted, so after
- * --bail stops a run the rows it never reached are left out.
+ * Replace every `{{data.<column>}}` placeholder in `text` with that column's
+ * value. Other placeholders are left for the environment. A column the row
+ * doesn't have is left as written, so the request is blocked as an
+ * unresolved variable instead of sending the placeholder.
  */
-export function summarizeIterations(results: RunEntry[]): IterationSummary {
-  const passedByIteration = new Map<number, boolean>()
-  for (const { iteration, result } of results) {
-    if (iteration === undefined) continue
-    passedByIteration.set(iteration, (passedByIteration.get(iteration) ?? true) && result.success)
-  }
-  const passed = [...passedByIteration.values()].filter(Boolean).length
-  return { total: passedByIteration.size, passed, failed: passedByIteration.size - passed }
+export function resolveDataVariables(text: string, values: Record<string, string>): string {
+  return text.replace(/\{\{([^}]+)\}\}/g, (match, reference: string) => {
+    const name = reference.trim()
+    if (!name.startsWith(DATA_PREFIX)) return match
+    const column = name.slice(DATA_PREFIX.length)
+    return Object.prototype.hasOwnProperty.call(values, column) ? values[column] : match
+  })
 }
 
 /**
@@ -74,28 +78,31 @@ export function summarizeIterations(results: RunEntry[]): IterationSummary {
 export function parseJsonIterationData(content: string): IterationRow[] {
   let parsed: unknown
   try {
-    parsed = JSON.parse(content.replace(/^\uFEFF/, ''))
+    parsed = JSON.parse(stripBom(content))
   } catch (err: any) {
     throw new Error(`not valid JSON (${err?.message ?? String(err)})`)
   }
+  return objectRows(parsed)
+}
 
-  if (!Array.isArray(parsed)) {
-    throw new Error('expected an array of objects, one per iteration')
-  }
-  if (parsed.length === 0) {
-    throw new Error('the array is empty, so there is nothing to iterate over')
-  }
-
-  return parsed.map((item, index) => {
-    if (item === null || typeof item !== 'object' || Array.isArray(item)) {
-      throw new Error(`item ${index + 1} is not an object`)
+/**
+ * Parse YAML iteration data: a list with one mapping per row, the YAML
+ * equivalent of the JSON format.
+ */
+export function parseYamlIterationData(content: string): IterationRow[] {
+  let parsed: unknown
+  try {
+    parsed = YAML.parse(stripBom(content))
+  } catch (err: any) {
+    if (err?.code === 'MULTIPLE_DOCS') {
+      throw new Error('the file holds more than one YAML document; put every row in one list')
     }
-    const row: IterationRow = {}
-    for (const [key, value] of Object.entries(item)) {
-      row[key] = typeof value === 'string' ? value : JSON.stringify(value)
-    }
-    return row
-  })
+    // The parser's message ends with a multi-line excerpt of the file; the
+    // first line already says what is wrong and where.
+    const message = String(err?.message ?? err).split('\n')[0].replace(/:$/, '')
+    throw new Error(`not valid YAML (${message})`)
+  }
+  return objectRows(parsed)
 }
 
 /**
@@ -104,10 +111,11 @@ export function parseJsonIterationData(content: string): IterationRow[] {
  * quotes to hold commas, quotes (doubled: `""`) or line breaks. Blank lines
  * and lines whose values are all empty (spreadsheets often export those as
  * `,,`) are skipped, a leading byte order mark is ignored, and column names
- * are trimmed; values are kept exactly as written.
+ * are trimmed; values are kept exactly as written. The first column named
+ * `name` (in any case) or `__name__` holds the row's label.
  */
 export function parseCsvIterationData(content: string): IterationRow[] {
-  const records = parseCsvRecords(content.replace(/^\uFEFF/, ''))
+  const records = parseCsvRecords(stripBom(content))
     .filter(record => record.quoted || record.fields.some(value => value.trim() !== ''))
 
   if (records.length === 0) {
@@ -122,6 +130,7 @@ export function parseCsvIterationData(content: string): IterationRow[] {
     if (seen.has(name)) throw new Error(`column "${name}" appears more than once in the header row`)
     seen.add(name)
   })
+  const nameColumn = columns.findIndex(name => name.toLowerCase() === 'name' || name === '__name__')
 
   if (rows.length === 0) {
     throw new Error('the file has a header row but no data rows')
@@ -134,10 +143,68 @@ export function parseCsvIterationData(content: string): IterationRow[] {
         `but the header row has ${columns.length} column${columns.length !== 1 ? 's' : ''}`,
       )
     }
-    const row: IterationRow = {}
-    columns.forEach((name, index) => { row[name] = fields[index] })
+    const row: IterationRow = { values: {} }
+    columns.forEach((column, index) => {
+      if (index === nameColumn) setName(row, fields[index])
+      else row.values[column] = fields[index]
+    })
     return row
   })
+}
+
+function stripBom(content: string): string {
+  return content.replace(/^\uFEFF/, '')
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function toValue(value: unknown): string {
+  return typeof value === 'string' ? value : JSON.stringify(value)
+}
+
+function setName(row: IterationRow, label: unknown): void {
+  const name = label === undefined || label === null ? '' : toValue(label).trim()
+  if (name) row.name = name
+}
+
+/** Keys of a flat JSON or YAML row that describe the row rather than hold a value. */
+const ROW_KEYS = new Set(['name', '__name__', 'enabled'])
+
+/** The rows of parsed JSON or YAML: a non-empty array of objects. */
+function objectRows(parsed: unknown): IterationRow[] {
+  if (!Array.isArray(parsed)) {
+    throw new Error('expected an array of objects, one per iteration')
+  }
+  if (parsed.length === 0) {
+    throw new Error('the array is empty, so there is nothing to iterate over')
+  }
+
+  const rows: IterationRow[] = []
+  parsed.forEach((item: unknown, index) => {
+    if (!isPlainObject(item)) {
+      throw new Error(`item ${index + 1} is not an object`)
+    }
+    if (item.enabled === false) return
+
+    // `{ name, variables: { … } }` keeps its values under `variables`;
+    // any other object is the values itself, minus the row's own keys.
+    const structured = isPlainObject(item.variables)
+    const source = structured ? item.variables as Record<string, unknown> : item
+    const row: IterationRow = { values: {} }
+    setName(row, item.name ?? item.__name__)
+    for (const [key, value] of Object.entries(source)) {
+      if (!structured && ROW_KEYS.has(key)) continue
+      row.values[key] = toValue(value)
+    }
+    rows.push(row)
+  })
+
+  if (rows.length === 0) {
+    throw new Error('every item has "enabled": false, so there is nothing to iterate over')
+  }
+  return rows
 }
 
 interface CsvRecord {

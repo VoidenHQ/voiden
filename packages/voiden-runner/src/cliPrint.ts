@@ -10,7 +10,7 @@
 import chalk from 'chalk'
 import { basename } from 'path'
 import type { RunResult, RunEntry, CliReportEntry } from './types.js'
-import type { IterationSummary } from './iterationData.js'
+import type { IterationSummary } from './iterationRun.js'
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes}B`
@@ -165,10 +165,13 @@ export function printRequestResult(
   }
 }
 
-/** Heading printed before the first result of each iteration of a `--data` run. */
-export function printIterationHeader(iteration: number, total: number): void {
+/**
+ * Heading printed before the first result of each iteration of a `--data`
+ * run, followed by the row's label (its `name` column) when it has one.
+ */
+export function printIterationHeader(iteration: number, total: number, name?: string): void {
   console.log()
-  console.log(chalk.bold(`  Iteration ${iteration}/${total}`))
+  console.log(chalk.bold(`  Iteration ${iteration}/${total}`) + (name ? chalk.gray(` · ${name}`) : ''))
 }
 
 const DIVIDER = chalk.gray('─'.repeat(64))

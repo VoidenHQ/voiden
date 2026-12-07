@@ -109,9 +109,9 @@ Options:
   --environment <name>      Scope --env to one named environment in a multi-environment
                              YAML file (e.g. "dev") instead of merging every environment
                              in it together
-  --data <file>             Run every file once per row of a .csv or .json data file, with
-                             that row's columns available as {{column}} variables (they
-                             override --env)
+  --data <file>             Run every file once per row of a .csv, .json or .yaml data
+                             file, with that row's columns available as {{data.<column>}}
+                             variables
   --show-req                Print sent request headers and body for each request
   --show-res                Print response headers and body for each request
   --bail                    Stop immediately on the first failure and exit 1
@@ -132,7 +132,7 @@ voiden run ./ --show-req --show-res
 `--data` works the same way as `voiden-runner run --data` (same parser, same output): the files run
 once per row, results are grouped under `Iteration n/N` headings, the summary counts passed and
 failed iterations, and `--json` adds an `iteration` field to each entry. See [Data-driven
-runs](../packages/voiden-runner/README.md#data-driven-runs) for the CSV and JSON formats.
+runs](../packages/voiden-runner/README.md#data-driven-runs) for the CSV, JSON and YAML formats.
 
 Non-`--json` output is byte-for-byte the same formatting `voiden-runner run` produces — status
 line, method/URL/timing, and (with `--show-req`/`--show-res`) full headers and body — both CLIs

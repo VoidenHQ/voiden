@@ -53,7 +53,8 @@ import {
   clearSession,
 } from './session.js'
 import { printRequestResult, printRunSummary, printIterationHeader } from './cliPrint.js'
-import { loadIterationData, summarizeIterations, type IterationRow, type IterationSummary } from './iterationData.js'
+import type { IterationRow } from './iterationData.js'
+import { loadIterationData, summarizeIterations, type IterationSummary } from './iterationRun.js'
 import type { RunEntry } from './types.js'
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -389,7 +390,7 @@ program
     memo.push(val)
     return memo
   }, [])
-  .option('--data <file>', 'Run every file once per row of a .csv or .json data file, with that row\'s columns available as {{column}} variables (they override --env, --profile and --env-var)')
+  .option('--data <file>', 'Run every file once per row of a .csv, .json or .yaml data file, with that row\'s columns available as {{data.<column>}} variables')
   .option('--show-req', 'Print sent request headers and body for each request')
   .option('--show-res', 'Print response headers and body for each request')
   .option('--bail', 'Stop immediately on first failure and exit 1 (CI fast-fail)')
@@ -535,12 +536,11 @@ program
         : undefined
 
     // Collect results — every file once, or once per data row with --data.
+    // The row's values resolve as {{data.<column>}} and leave env untouched.
+    // Runtime variables carry over from one iteration to the next, as they
+    // do from file to file.
     iterations: for (let iteration = 1; iteration <= iterationCount; iteration++) {
       const row = iterationRows?.[iteration - 1]
-      // The row's values win over every other variable source, so {{column}}
-      // always means this iteration's value. Runtime variables still carry
-      // over from one iteration to the next, as they do from file to file.
-      const iterationEnv = row ? { ...env, ...row } : env
       // Results only carry an iteration number when there is a data file.
       const rowNumber = row ? iteration : undefined
 
@@ -554,7 +554,8 @@ program
           // Session mode: all files share runtimeVars so captured vars chain across files.
           const fileVars = opts.session ? runtimeVars : {}
           const { results } = await runVoidFile(file, {
-            env: iterationEnv,
+            env,
+            data: row?.values,
             verbose: opts.verbose,
             runtimeVars: fileVars,
             activePlugins,
@@ -628,7 +629,7 @@ program
       for (let i = 0; i < allResults.length; i++) {
         const { file, iteration, result } = allResults[i]
         if (iteration !== undefined && iteration !== allResults[i - 1]?.iteration) {
-          printIterationHeader(iteration, iterationCount)
+          printIterationHeader(iteration, iterationCount, iterationRows?.[iteration - 1]?.name)
         }
         printRequestResult(result, file, i + 1, allResults.length, opts.showReq ?? false, opts.showRes ?? false, opts.verbose ?? false)
       }

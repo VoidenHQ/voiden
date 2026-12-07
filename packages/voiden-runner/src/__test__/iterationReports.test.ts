@@ -60,8 +60,9 @@ describe('iteration output', () => {
     vi.restoreAllMocks()
   })
 
-  it('prints a heading for each iteration', () => {
-    expect(capture(() => printIterationHeader(2, 5))).toContain('  Iteration 2/5')
+  it('prints a heading for each iteration, with the row label when there is one', () => {
+    expect(capture(() => printIterationHeader(2, 5))).toBe('\n  Iteration 2/5')
+    expect(capture(() => printIterationHeader(2, 5, 'Ada'))).toBe('\n  Iteration 2/5 · Ada')
   })
 
   it('adds an iterations line to the summary of a --data run', () => {

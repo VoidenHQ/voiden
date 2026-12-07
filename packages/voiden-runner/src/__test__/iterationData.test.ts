@@ -1,64 +1,79 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { mkdtempSync, writeFileSync, rmSync } from 'fs'
-import { tmpdir } from 'os'
-import { join } from 'path'
+import { describe, it, expect } from 'vitest'
 import {
-  loadIterationData,
+  iterationDataFormat,
+  parseIterationData,
   parseCsvIterationData,
   parseJsonIterationData,
-  summarizeIterations,
+  parseYamlIterationData,
+  resolveDataVariables,
 } from '../iterationData.js'
-import type { RunEntry } from '../types.js'
 
 describe('parseCsvIterationData', () => {
   it('turns each line after the header into a row keyed by column name', () => {
     expect(parseCsvIterationData('username,password\nalice,secret1\nbob,secret2\n')).toEqual([
-      { username: 'alice', password: 'secret1' },
-      { username: 'bob', password: 'secret2' },
+      { values: { username: 'alice', password: 'secret1' } },
+      { values: { username: 'bob', password: 'secret2' } },
     ])
   })
 
   it('reads quoted values holding commas, doubled quotes and line breaks', () => {
-    const csv = 'name,note\n"Doe, Jane","She said ""hi"""\n"multi","line one\nline two"\n'
+    const csv = 'id,note\n"Doe, Jane","She said ""hi"""\n"multi","line one\nline two"\n'
     expect(parseCsvIterationData(csv)).toEqual([
-      { name: 'Doe, Jane', note: 'She said "hi"' },
-      { name: 'multi', note: 'line one\nline two' },
+      { values: { id: 'Doe, Jane', note: 'She said "hi"' } },
+      { values: { id: 'multi', note: 'line one\nline two' } },
     ])
   })
 
   it('accepts CRLF and CR line breaks, and keeps a CRLF inside a quoted value', () => {
     expect(parseCsvIterationData('a,b\r\n1,2\r\n"x\r\ny",3\r4,5')).toEqual([
-      { a: '1', b: '2' },
-      { a: 'x\r\ny', b: '3' },
-      { a: '4', b: '5' },
+      { values: { a: '1', b: '2' } },
+      { values: { a: 'x\r\ny', b: '3' } },
+      { values: { a: '4', b: '5' } },
     ])
   })
 
   it('ignores a byte order mark and a missing final line break', () => {
-    expect(parseCsvIterationData('\uFEFFid,name\n1,Ada')).toEqual([{ id: '1', name: 'Ada' }])
+    expect(parseCsvIterationData('\uFEFFid,email\n1,ada@example.com')).toEqual([{ values: { id: '1', email: 'ada@example.com' } }])
   })
 
   it('trims column names but keeps values exactly as written', () => {
-    expect(parseCsvIterationData(' id , name \n 1 , Ada \n')).toEqual([{ id: ' 1 ', name: ' Ada ' }])
+    expect(parseCsvIterationData(' id , email \n 1 , ada@example.com \n')).toEqual([{ values: { id: ' 1 ', email: ' ada@example.com ' } }])
   })
 
   it('keeps empty values', () => {
     expect(parseCsvIterationData('a,b,c\n1,,3\n,,"x"\n')).toEqual([
-      { a: '1', b: '', c: '3' },
-      { a: '', b: '', c: 'x' },
+      { values: { a: '1', b: '', c: '3' } },
+      { values: { a: '', b: '', c: 'x' } },
     ])
   })
 
   it('skips blank lines and lines whose values are all empty, but not a quoted empty value', () => {
-    expect(parseCsvIterationData('\nid,name\n\n1,Ada\n,\n  \n2,Grace\n,,\n')).toEqual([
-      { id: '1', name: 'Ada' },
-      { id: '2', name: 'Grace' },
+    expect(parseCsvIterationData('\nid,email\n\n1,ada@example.com\n,\n  \n2,grace@example.com\n,,\n')).toEqual([
+      { values: { id: '1', email: 'ada@example.com' } },
+      { values: { id: '2', email: 'grace@example.com' } },
     ])
-    expect(parseCsvIterationData('note\n""\nsomething\n')).toEqual([{ note: '' }, { note: 'something' }])
+    expect(parseCsvIterationData('note\n""\nsomething\n')).toEqual([{ values: { note: '' } }, { values: { note: 'something' } }])
   })
 
   it('treats a quote inside an unquoted value as a literal character', () => {
-    expect(parseCsvIterationData('size\n5"10\n')).toEqual([{ size: '5"10' }])
+    expect(parseCsvIterationData('size\n5"10\n')).toEqual([{ values: { size: '5"10' } }])
+  })
+
+  it('reads a name column as the row label rather than a value', () => {
+    expect(parseCsvIterationData('name,email\nAda, ada@example.com\n , anon@example.com\n')).toEqual([
+      { name: 'Ada', values: { email: ' ada@example.com' } },
+      { values: { email: ' anon@example.com' } },
+    ])
+    expect(parseCsvIterationData('email,Name\nada@example.com,Ada\n')).toEqual([
+      { name: 'Ada', values: { email: 'ada@example.com' } },
+    ])
+    expect(parseCsvIterationData('__name__,email\nAda,ada@example.com\n')).toEqual([
+      { name: 'Ada', values: { email: 'ada@example.com' } },
+    ])
+  })
+
+  it('labels the row from the first name column only', () => {
+    expect(parseCsvIterationData('name,__name__\nAda,x\n')).toEqual([{ name: 'Ada', values: { __name__: 'x' } }])
   })
 
   it('rejects an empty file', () => {
@@ -67,11 +82,11 @@ describe('parseCsvIterationData', () => {
   })
 
   it('rejects a header row with no data rows', () => {
-    expect(() => parseCsvIterationData('id,name\n')).toThrow('the file has a header row but no data rows')
+    expect(() => parseCsvIterationData('id,email\n')).toThrow('the file has a header row but no data rows')
   })
 
   it('rejects a header row with an unnamed or repeated column', () => {
-    expect(() => parseCsvIterationData('id,,name\n1,2,3\n')).toThrow('column 2 of the header row (line 1) has no name')
+    expect(() => parseCsvIterationData('id,,email\n1,2,3\n')).toThrow('column 2 of the header row (line 1) has no name')
     expect(() => parseCsvIterationData('id, id\n1,2\n')).toThrow('column "id" appears more than once in the header row')
   })
 
@@ -96,19 +111,42 @@ describe('parseCsvIterationData', () => {
 describe('parseJsonIterationData', () => {
   it('reads an array of objects, one row per object', () => {
     expect(parseJsonIterationData('[{"user":"alice"},{"user":"bob","role":"admin"}]')).toEqual([
-      { user: 'alice' },
-      { user: 'bob', role: 'admin' },
+      { values: { user: 'alice' } },
+      { values: { user: 'bob', role: 'admin' } },
     ])
   })
 
   it('writes values that are not strings as JSON', () => {
     expect(parseJsonIterationData('[{"id":42,"active":true,"manager":null,"tags":["a","b"],"meta":{"x":1}}]')).toEqual([
-      { id: '42', active: 'true', manager: 'null', tags: '["a","b"]', meta: '{"x":1}' },
+      { values: { id: '42', active: 'true', manager: 'null', tags: '["a","b"]', meta: '{"x":1}' } },
+    ])
+  })
+
+  it('reads name or __name__ as the row label rather than a value', () => {
+    expect(parseJsonIterationData('[{"name":"Ada","email":"ada@example.com"},{"__name__":"Grace","email":"grace@example.com"},{"name":7}]')).toEqual([
+      { name: 'Ada', values: { email: 'ada@example.com' } },
+      { name: 'Grace', values: { email: 'grace@example.com' } },
+      { name: '7', values: {} },
+    ])
+  })
+
+  it('takes the values of a { name, variables } row from variables', () => {
+    expect(parseJsonIterationData('[{"name":"Ada","variables":{"name":"Ada L.","id":1}}]')).toEqual([
+      { name: 'Ada', values: { name: 'Ada L.', id: '1' } },
+    ])
+    // A variables key that isn't an object is an ordinary value.
+    expect(parseJsonIterationData('[{"variables":"x","id":1}]')).toEqual([{ values: { variables: 'x', id: '1' } }])
+  })
+
+  it('skips rows with "enabled": false and drops the enabled key from the others', () => {
+    expect(parseJsonIterationData('[{"id":1,"enabled":false},{"id":2,"enabled":true},{"id":3,"enabled":"false"},{"name":"x","enabled":false,"variables":{"id":4}}]')).toEqual([
+      { values: { id: '2' } },
+      { values: { id: '3' } },
     ])
   })
 
   it('ignores a byte order mark', () => {
-    expect(parseJsonIterationData('\uFEFF[{"a":"1"}]')).toEqual([{ a: '1' }])
+    expect(parseJsonIterationData('\uFEFF[{"a":"1"}]')).toEqual([{ values: { a: '1' } }])
   })
 
   it('rejects invalid JSON', () => {
@@ -122,62 +160,82 @@ describe('parseJsonIterationData', () => {
     expect(() => parseJsonIterationData('[["a"]]')).toThrow('item 1 is not an object')
     expect(() => parseJsonIterationData('["a"]')).toThrow('item 1 is not an object')
   })
+
+  it('rejects a file where every row is disabled', () => {
+    expect(() => parseJsonIterationData('[{"a":1,"enabled":false}]')).toThrow('every item has "enabled": false')
+  })
 })
 
-describe('loadIterationData', () => {
-  let dir: string
-
-  beforeAll(() => {
-    dir = mkdtempSync(join(tmpdir(), 'voiden-data-'))
+describe('parseYamlIterationData', () => {
+  it('reads a list of mappings with the same rules as JSON', () => {
+    const yaml = [
+      '- name: Ada',
+      '  email: ada@example.com',
+      '  id: 1',
+      '- name: Grace',
+      '  enabled: false',
+      '  email: grace@example.com',
+      '- name: Linus',
+      '  variables:',
+      '    email: linus@example.com',
+      '    admin: true',
+      '',
+    ].join('\n')
+    expect(parseYamlIterationData(yaml)).toEqual([
+      { name: 'Ada', values: { email: 'ada@example.com', id: '1' } },
+      { name: 'Linus', values: { email: 'linus@example.com', admin: 'true' } },
+    ])
   })
 
-  afterAll(() => {
-    rmSync(dir, { recursive: true, force: true })
+  it('rejects invalid YAML with the line it fails on', () => {
+    expect(() => parseYamlIterationData('- a: 1\n  b: [\n')).toThrow(/^not valid YAML \(.*line \d+, column \d+\)$/)
+    expect(() => parseYamlIterationData('- a: 1\n---\n- a: 2\n')).toThrow('the file holds more than one YAML document')
   })
 
-  const write = (name: string, content: string): string => {
-    const filePath = join(dir, name)
-    writeFileSync(filePath, content, 'utf-8')
-    return filePath
-  }
+  it('rejects anything but a non-empty list of mappings', () => {
+    expect(() => parseYamlIterationData('a: 1\n')).toThrow('expected an array of objects, one per iteration')
+    expect(() => parseYamlIterationData('')).toThrow('expected an array of objects, one per iteration')
+    expect(() => parseYamlIterationData('- a\n')).toThrow('item 1 is not an object')
+  })
+})
 
+describe('iterationDataFormat', () => {
   it('picks the format from the extension, case-insensitively', () => {
-    expect(loadIterationData(write('users.csv', 'user\nalice\n'))).toEqual([{ user: 'alice' }])
-    expect(loadIterationData(write('users.JSON', '[{"user":"bob"}]'))).toEqual([{ user: 'bob' }])
+    expect(iterationDataFormat('data/users.csv')).toBe('csv')
+    expect(iterationDataFormat('users.JSON')).toBe('json')
+    expect(iterationDataFormat('users.yaml')).toBe('yaml')
+    expect(iterationDataFormat('C:\\data\\users.YML')).toBe('yaml')
   })
 
-  it('rejects other extensions', () => {
-    const filePath = write('users.txt', 'user\nalice\n')
-    expect(() => loadIterationData(filePath)).toThrow(`Unsupported data file "${filePath}": use a .csv or .json file`)
-  })
-
-  it('reports a missing file', () => {
-    const filePath = join(dir, 'missing.csv')
-    expect(() => loadIterationData(filePath)).toThrow(`Data file not found: ${filePath}`)
-  })
-
-  it('names the file when its content is invalid', () => {
-    const filePath = write('bad.json', '{}')
-    expect(() => loadIterationData(filePath)).toThrow(`Invalid data file "${filePath}": expected an array of objects`)
+  it('returns undefined for any other file', () => {
+    expect(iterationDataFormat('users.txt')).toBeUndefined()
+    expect(iterationDataFormat('users')).toBeUndefined()
+    expect(iterationDataFormat('data.csv/users')).toBeUndefined()
   })
 })
 
-describe('summarizeIterations', () => {
-  const entry = (iteration: number | undefined, success: boolean): RunEntry => ({
-    file: 'a.void',
-    iteration,
-    result: { protocol: 'rest', url: 'https://example.com', success, durationMs: 1 },
+describe('parseIterationData', () => {
+  it('parses content in the given format', () => {
+    expect(parseIterationData('id\n1\n', 'csv')).toEqual([{ values: { id: '1' } }])
+    expect(parseIterationData('[{"id":1}]', 'json')).toEqual([{ values: { id: '1' } }])
+    expect(parseIterationData('- id: 1\n', 'yaml')).toEqual([{ values: { id: '1' } }])
+  })
+})
+
+describe('resolveDataVariables', () => {
+  const values = { email: 'ada@example.com', 'first name': 'Ada', empty: '' }
+
+  it('replaces {{data.<column>}} with the row value, allowing spaces inside the braces', () => {
+    expect(resolveDataVariables('{"to":"{{data.email}}","who":"{{ data.first name }}","note":"{{data.empty}}"}', values))
+      .toBe('{"to":"ada@example.com","who":"Ada","note":""}')
   })
 
-  it('fails an iteration when any of its requests failed', () => {
-    expect(summarizeIterations([
-      entry(1, true), entry(1, true),
-      entry(2, true), entry(2, false),
-      entry(3, false), entry(3, true),
-    ])).toEqual({ total: 3, passed: 1, failed: 2 })
+  it('leaves environment, runtime and other placeholders for later', () => {
+    expect(resolveDataVariables('{{email}} {{process.email}} {{$res.body.email}} {{database.email}}', values))
+      .toBe('{{email}} {{process.email}} {{$res.body.email}} {{database.email}}')
   })
 
-  it('counts nothing for results that were not part of a data run', () => {
-    expect(summarizeIterations([entry(undefined, true), entry(undefined, false)])).toEqual({ total: 0, passed: 0, failed: 0 })
+  it('leaves a column the row does not have as written', () => {
+    expect(resolveDataVariables('{{data.emial}} {{data.toString}} {{data.}}', values)).toBe('{{data.emial}} {{data.toString}} {{data.}}')
   })
 })
