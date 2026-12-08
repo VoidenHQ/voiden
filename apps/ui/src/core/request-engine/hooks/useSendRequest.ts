@@ -4,13 +4,13 @@
  * Handles sending HTTP/REST requests from the editor content
  */
 
+import { sectionIdAt, useResponseRunsStore } from "../stores/responseRunsStore";
 import { useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Editor } from "@tiptap/core";
 import { useGetActiveDocument } from "@/core/documents/hooks";
 import { useActiveEnvironment } from "@/core/environment/hooks";
-import { usePanelStore } from "@/core/stores/panelStore";
-import { getResponsePanelPosition } from "@/core/stores/responsePanelPosition";
+import { showResponsePanel as openResponsePanel } from "../utils/showResponsePanel";
 import { useResponseStore } from "../stores/responseStore";
 import { mapErrorToMessage } from "../utils/errorMessages";
 import { requestOrchestrator, NotARequestError } from "../requestOrchestrator";
@@ -31,7 +31,6 @@ export const useSendRestRequest = (_editor: Editor) => {
   // points to the linked block's sub-editor, not the main document.
   const editor = useVoidenEditorStore((state) => state.editor) ?? _editor;
   const { data: activeDocument } = useGetActiveDocument();
-  const { openRightPanel } = usePanelStore();
   const activeEnv = useActiveEnvironment();
   const abortControllerRef = useRef<AbortController | null>(null);
   const sectionIndexOverrideRef = useRef<number | undefined>(undefined);
@@ -54,33 +53,7 @@ export const useSendRestRequest = (_editor: Editor) => {
     useResponseStore.getState().setError(activeDocument?.id || null, friendlyMessage, meta);
   };
 
-  /** Open the response panel and activate the response tab. */
-  const showResponsePanel = async () => {
-    const { setBottomActiveView, openBottomPanel, bottomPanelRef } = usePanelStore.getState();
-    const responsePanelPosition = getResponsePanelPosition();
-
-    if (responsePanelPosition === "bottom") {
-      // Bottom mode: always open bottom panel and switch to sidebar view
-      setBottomActiveView("sidebar");
-      openBottomPanel();
-      if (bottomPanelRef?.current) {
-        bottomPanelRef.current.expand();
-      }
-    } else {
-      // Right mode: open the right panel
-      openRightPanel();
-    }
-
-    // Activate the first (response) sidebar tab
-    try {
-      const tabs = await (window as any).electron?.sidebar?.getTabs?.("right");
-      const firstTab = (tabs?.tabs as any[] | undefined)?.[0];
-      if (firstTab) {
-        await (window as any).electron?.sidebar?.activateTab?.("right", firstTab.id);
-        queryClient.invalidateQueries({ queryKey: ["sidebar:tabs", "right"] });
-      }
-    } catch { /* best-effort */ }
-  };
+  const showResponsePanel = () => openResponsePanel(queryClient);
 
   const context = useQuery({
     queryKey: ["request", activeDocument?.id],
@@ -146,6 +119,10 @@ export const useSendRestRequest = (_editor: Editor) => {
         // during variable resolution — before a request is even built) gets
         // attributed to this section by handleSendError/setError, not section 0.
         useResponseStore.getState().setCurrentRequestSectionIndex(sectionIndex ?? null);
+        // Compare keeps runs per request (by separator uid), not per position.
+        if (activeDocument?.id) {
+          useResponseRunsStore.getState().noteSection(activeDocument.id, sectionIndex ?? 0, sectionIdAt(editor.state.doc, sectionIndex ?? 0));
+        }
 
         const filePath = activeDocument?.source ?? undefined;
         const response = await requestOrchestrator.executeRequest(

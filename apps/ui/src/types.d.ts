@@ -46,6 +46,16 @@ export interface SearchResult {
 export {};
 
 declare global {
+  /** A profile in .voiden/certificates.yaml (mirrors @voiden/executors ClientCertificateProfile). */
+  type ClientCertificateProfile = {
+    name: string;
+    hosts: string[];
+    cert?: string;
+    key?: string;
+    pfx?: string;
+    ca?: string;
+    passphrase?: string;
+  };
   interface Window {
     __EXTENSION_HOOK__?: string;
     electron?: {
@@ -266,6 +276,11 @@ declare global {
         resolveBinaryConflict: (file: string, side: "current" | "incoming", repo?: string | null) => Promise<{ success: boolean }>;
         /** `repo` pins the call to one repo; omitted, the repo selected in Source Control is used. */
         getRepoRoot: (repo?: string | null) => Promise<string | null>;
+        /**
+         * Last commit that touched a file (absolute path), in the file's own repository, and whether
+         * the file has uncommitted changes. Null outside git or when the file was never committed.
+         */
+        fileRevision: (absPath: string) => Promise<{ commit: string; shortHash: string; subject: string; dirty: boolean } | null>;
         /** Git repos in the active project (cheap: no git processes), and the one Source Control works on. */
         listRepos: (refresh?: boolean) => Promise<{
           repos: { path: string; name: string; relativePath: string; branch: string | null }[];
@@ -506,6 +521,17 @@ declare global {
       };
       fileLink: {
         exists: (absolutePath: string) => Promise<boolean>;
+      };
+      clientCertificates: {
+        list: () => Promise<
+          | { projectRoot: null }
+          | { projectRoot: string; file: string; exists: boolean; profiles: ClientCertificateProfile[]; error?: string }
+        >;
+        save: (profiles: ClientCertificateProfile[]) => Promise<{ ok: true } | { ok: false; error: string }>;
+        check: (profile: ClientCertificateProfile) => Promise<
+          | { ok: true; subject?: string; issuer?: string; validTo?: string; expired?: boolean }
+          | { ok: false; error: string }
+        >;
       };
       userSettings: {
         get: () => Promise<any>;

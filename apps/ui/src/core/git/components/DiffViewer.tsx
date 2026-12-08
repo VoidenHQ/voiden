@@ -1,5 +1,5 @@
 import { useGetBranchDiff, useGetFileAtBranch, useGetFileBlob } from "@/core/git/hooks";
-import { Loader2, FileIcon, GitCompareArrows, Split, FileText, ArrowRight } from "lucide-react";
+import { Loader2, FileIcon, GitCompareArrows, Split, FileText, ArrowRight, FileDiff, Eye } from "lucide-react";
 import { cn } from "@/core/lib/utils";
 import { useState, useRef, useCallback, useEffect } from "react";
 import * as Diff from "diff";
@@ -8,6 +8,8 @@ import { isVoidFile } from "../utils/voidBlockDiff";
 import { VoidDiffSkeleton, VoidDiffView, VoidFileView, VoidView, VoidViewToggle } from "./VoidDiffView";
 import { BinaryFileCard, BlobDiffSkeleton, ImageDiff, ImageFileView, TooLargeCard, pickBlobView } from "./BinaryDiffView";
 import { useTabGitRepo } from "../repoContext";
+import { RunOldVersionButton } from "./RunOldVersionButton";
+import { useCommitFileModeStore, type CommitFileMode } from "../commitFileMode";
 
 /** SVG images get the same Rendered/Source switch as .void files. */
 const isSvgFile = (filePath?: string | null) => !!filePath && /\.svg$/i.test(filePath);
@@ -43,6 +45,7 @@ const useReadFile = (filePath: string | undefined) => {
 
 interface DiffViewerProps {
   tab: {
+    tabId?: string;
     source?: string;
     meta?: {
       baseBranch: string;
@@ -50,6 +53,10 @@ interface DiffViewerProps {
       filePath?: string;
       isWorkingDirectory?: boolean;
       viewOnly?: boolean;
+      /** One file of a commit: its changes, or the file as it was (switchable) */
+      commitFile?: boolean;
+      oldPath?: string;
+      deleted?: boolean;
     };
   };
 }
@@ -91,17 +98,86 @@ const TextFileAtCommit = ({ branch, filePath, voidView }: { branch: string; file
   );
 };
 
+/** A commit hash, not a branch name: only commits can be run as an old version. */
+const isCommitRef = (ref?: string | null): ref is string => !!ref && /^[0-9a-f]{7,40}$/i.test(ref);
+
+const SEGMENT = (on: boolean) =>
+  cn("px-2 py-0.5 text-xs rounded flex items-center gap-1 transition-colors disabled:opacity-40 disabled:cursor-not-allowed",
+    on ? "bg-accent text-bg" : "bg-active/50 text-comment hover:text-text");
+
+/** One file of a commit: what the commit changed, or the whole file as it was, in one tab. */
+const CommitFileView = ({ tabId, commit, base, filePath, oldPath, deleted }: {
+  tabId?: string; commit: string; base: string; filePath: string; oldPath?: string; deleted?: boolean;
+}) => {
+  const stored = useCommitFileModeStore((s) => (tabId ? s.modes[tabId] : undefined));
+  const setStored = useCommitFileModeStore((s) => s.setMode);
+  const [localMode, setLocalMode] = useState<CommitFileMode>("changes");
+  const mode: CommitFileMode = deleted ? "changes" : stored ?? localMode;
+  const setMode = (m: CommitFileMode) => (tabId ? setStored(tabId, m) : setLocalMode(m));
+  const [diffMode, setDiffMode] = useState<DiffMode>("split");
+  const [voidView, setVoidView] = useState<VoidView>("rendered");
+
+  return (
+    <div className="flex flex-col h-full bg-bg">
+      <div className="px-4 py-2 border-b border-border flex flex-wrap items-center gap-x-2 gap-y-1.5">
+        <FileIcon size={14} className="text-comment flex-shrink-0" />
+        <span className="text-xs font-mono text-text flex-1 min-w-[6rem] truncate" title={oldPath && oldPath !== filePath ? `${oldPath} → ${filePath}` : filePath}>
+          {filePath}
+        </span>
+        <div className="flex items-center gap-0.5 p-0.5 rounded bg-active/30" role="group" aria-label="Show">
+          <button onClick={() => setMode("changes")} aria-pressed={mode === "changes"} className={SEGMENT(mode === "changes")}>
+            <FileDiff size={11} /> Changes
+          </button>
+          <button
+            onClick={() => setMode("file")}
+            aria-pressed={mode === "file"}
+            disabled={deleted}
+            title={deleted ? "This commit deleted the file" : "The whole file as it was at this commit"}
+            className={SEGMENT(mode === "file")}
+          >
+            <Eye size={11} /> File
+          </button>
+        </div>
+        {hasRenderedView(filePath) && <VoidViewToggle value={voidView} onChange={setVoidView} />}
+        {mode === "changes" && (
+          <div className="flex items-center gap-0.5">
+            <button onClick={() => setDiffMode("split")} className={SEGMENT(diffMode === "split")}><Split size={11} /> Split</button>
+            <button onClick={() => setDiffMode("unified")} className={SEGMENT(diffMode === "unified")}><FileText size={11} /> Unified</button>
+          </div>
+        )}
+        {isVoidFile(filePath) && !deleted && tabId && <RunOldVersionButton tabId={tabId} commit={commit} filePath={filePath} />}
+      </div>
+      {mode === "file" ? (
+        <FileAtCommitViewer branch={commit} filePath={filePath} voidView={voidView} />
+      ) : (
+        <FileDiffContent
+          baseBranch={base}
+          compareBranch={commit}
+          filePath={filePath}
+          basePath={oldPath}
+          mode={diffMode}
+          isWorkingDirectory={false}
+          voidView={voidView}
+          baseLabel={`Before (${commit.slice(0, 7)}^)`}
+          compareLabel={`After (${commit.slice(0, 7)})`}
+        />
+      )}
+    </div>
+  );
+};
+
 export const DiffViewer = ({ tab }: DiffViewerProps) => {
   const baseBranch = tab.meta?.baseBranch;
   const compareBranch = tab.meta?.compareBranch;
   const isWorkingDirectory = tab.meta?.isWorkingDirectory;
   const viewOnly = tab.meta?.viewOnly;
   const singleFilePath = tab.meta?.filePath;
+  const commitFile = !!tab.meta?.commitFile && !!singleFilePath && !!compareBranch && !!baseBranch;
 
   // Skip branch diff if comparing with working directory
   const { data: diffData, isLoading } = useGetBranchDiff(
-    isWorkingDirectory || viewOnly ? undefined : baseBranch,
-    isWorkingDirectory || viewOnly ? undefined : compareBranch
+    isWorkingDirectory || viewOnly || commitFile ? undefined : baseBranch,
+    isWorkingDirectory || viewOnly || commitFile ? undefined : compareBranch
   );
   const [selectedFile, setSelectedFile] = useState<string | null>(singleFilePath || null);
   const [diffMode, setDiffMode] = useState<DiffMode>("split");
@@ -138,14 +214,30 @@ export const DiffViewer = ({ tab }: DiffViewerProps) => {
     document.addEventListener("mouseup", onMouseUp);
   }, []);
 
-  // View-only: show raw file content at the commit (no diff)
+  if (commitFile) {
+    return (
+      <CommitFileView
+        tabId={tab.tabId}
+        commit={compareBranch!}
+        base={baseBranch!}
+        filePath={singleFilePath!}
+        oldPath={tab.meta?.oldPath}
+        deleted={tab.meta?.deleted}
+      />
+    );
+  }
+
+  // View-only (tabs opened before Changes and File shared a tab): raw file content at the commit
   if (viewOnly && singleFilePath && compareBranch) {
     return (
       <div className="flex flex-col h-full bg-bg">
-        <div className="px-4 py-2 border-b border-border flex items-center gap-2">
+        <div className="px-4 py-2 border-b border-border flex flex-wrap items-center gap-x-2 gap-y-1.5">
           <FileIcon size={14} className="text-comment flex-shrink-0" />
-          <span className="text-xs font-mono text-text flex-1 truncate">{singleFilePath}</span>
+          <span className="text-xs font-mono text-text flex-1 min-w-[6rem] truncate">{singleFilePath}</span>
           {hasRenderedView(singleFilePath) && <VoidViewToggle value={voidView} onChange={setVoidView} />}
+          {isVoidFile(singleFilePath) && tab.tabId && (
+            <RunOldVersionButton tabId={tab.tabId} commit={compareBranch} filePath={singleFilePath} />
+          )}
         </div>
         <FileAtCommitViewer branch={compareBranch} filePath={singleFilePath} voidView={voidView} />
       </div>
@@ -225,7 +317,7 @@ export const DiffViewer = ({ tab }: DiffViewerProps) => {
   return (
     <div className="flex flex-col h-full bg-bg">
       {/* ── Top header: comparison info + stats ── */}
-      <div className="flex-shrink-0 px-4 py-2.5 border-b border-border flex items-center gap-4">
+      <div className="flex-shrink-0 px-4 py-2.5 border-b border-border flex flex-wrap items-center gap-x-4 gap-y-1.5">
         <GitCompareArrows size={14} className="text-accent flex-shrink-0" />
         <div className="flex items-center gap-1.5 text-xs font-mono min-w-0 flex-1">
           <span className="text-accent truncate max-w-[200px]">{baseBranch}</span>
@@ -259,6 +351,11 @@ export const DiffViewer = ({ tab }: DiffViewerProps) => {
             <FileText size={11} /> Unified
           </button>
         </div>
+        {/* Run the selected .void file as it was at this commit (#641) */}
+        {selectedFile && isVoidFile(selectedFile) && isCommitRef(compareBranch) && tab.tabId &&
+          !diffData.files.find((f: any) => f.path === selectedFile)?.status?.startsWith("D") && (
+            <RunOldVersionButton tabId={tab.tabId} commit={compareBranch} filePath={selectedFile} />
+          )}
       </div>
 
       {/* ── Body: resizable file list + wide diff ── */}
@@ -312,6 +409,9 @@ export const DiffViewer = ({ tab }: DiffViewerProps) => {
               mode={diffMode}
               isWorkingDirectory={false}
               voidView={voidView}
+              {...(isCommitRef(compareBranch) && baseBranch === `${compareBranch}^`
+                ? { baseLabel: `Before (${compareBranch.slice(0, 7)}^)`, compareLabel: `After (${compareBranch.slice(0, 7)})` }
+                : {})}
             />
           ) : (
             <div className="flex-1 flex items-center justify-center text-comment">
@@ -336,6 +436,9 @@ interface FileDiffContentProps {
   voidView: VoidView;
   /** The file's old path when it was renamed, so the old version can be found. */
   basePath?: string;
+  /** Column titles; default to the refs */
+  baseLabel?: string;
+  compareLabel?: string;
 }
 
 /**
@@ -351,16 +454,19 @@ const FileDiffContent = (props: FileDiffContentProps) => {
   if (baseLoading || compareLoading) return <BlobDiffSkeleton columns={mode === "split" ? 2 : 1} />;
 
   const view = pickBlobView(base, compare);
-  const compareLabel = isWorkingDirectory ? "Working Directory" : compareBranch;
+  const baseLabel = props.baseLabel ?? baseBranch;
+  const compareLabel = props.compareLabel ?? (isWorkingDirectory ? "Working Directory" : compareBranch);
   if (view === "image" && !(isSvgFile(filePath) && voidView === "source")) {
-    return <ImageDiff base={base} compare={compare} baseLabel={baseBranch} compareLabel={compareLabel} mode={mode} renamedFrom={renamedFrom} />;
+    return <ImageDiff base={base} compare={compare} baseLabel={baseLabel} compareLabel={compareLabel} mode={mode} renamedFrom={renamedFrom} />;
   }
   if (view === "binary") return <BinaryFileCard base={base} compare={compare} filePath={filePath} renamedFrom={renamedFrom} />;
   if (view === "tooLarge") return <TooLargeCard base={base} compare={compare} filePath={filePath} />;
   return <TextFileDiff {...props} />;
 };
 
-const TextFileDiff = ({ baseBranch, compareBranch, filePath, mode, isWorkingDirectory, voidView, basePath }: FileDiffContentProps) => {
+const TextFileDiff = ({ baseBranch, compareBranch, filePath, mode, isWorkingDirectory, voidView, basePath, ...labels }: FileDiffContentProps) => {
+  const baseLabel = labels.baseLabel ?? baseBranch;
+  const compareLabel = labels.compareLabel ?? (isWorkingDirectory ? "Working Directory" : compareBranch);
   const { data: baseContent, isLoading: baseLoading } = useGetFileAtBranch(baseBranch, basePath ?? filePath);
 
   // For working directory, read file from filesystem instead of git
@@ -430,8 +536,8 @@ const TextFileDiff = ({ baseBranch, compareBranch, filePath, mode, isWorkingDire
         baseContent={baseContent}
         compareContent={finalCompareContent}
         mode={mode}
-        baseLabel={baseBranch}
-        compareLabel={isWorkingDirectory ? "Working Directory" : compareBranch}
+        baseLabel={baseLabel}
+        compareLabel={compareLabel}
       />
     );
   }
@@ -522,7 +628,7 @@ const TextFileDiff = ({ baseBranch, compareBranch, filePath, mode, isWorkingDire
         {/* Left side - Base */}
         <div style={{ width: `${splitRatio}%` }} className="flex flex-col flex-shrink-0 min-w-0">
           <div className="px-4 py-2 bg-red-500/10 border-b border-border text-xs text-comment flex items-center gap-2 flex-shrink-0">
-            <span className="font-semibold">{baseBranch}</span>
+            <span className="font-semibold">{baseLabel}</span>
             <span className="text-[10px]">(base)</span>
           </div>
           <div ref={leftScrollRef} onScroll={handleLeftScroll} className="flex-1 overflow-auto">
@@ -557,7 +663,7 @@ const TextFileDiff = ({ baseBranch, compareBranch, filePath, mode, isWorkingDire
         {/* Right side - Compare */}
         <div className="flex-1 flex flex-col min-w-0">
           <div className="px-4 py-2 bg-green-500/10 border-b border-border text-xs text-comment flex items-center gap-2 flex-shrink-0">
-            <span className="font-semibold">{isWorkingDirectory ? "Working Directory" : compareBranch}</span>
+            <span className="font-semibold">{compareLabel}</span>
             <span className="text-[10px]">(compare)</span>
           </div>
           <div ref={rightScrollRef} onScroll={handleRightScroll} className="flex-1 overflow-auto">

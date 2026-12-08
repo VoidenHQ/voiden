@@ -6,6 +6,7 @@ import { VSCodeFileIcon } from "@/core/lib/vscodeFileIcon";
 import { Tip } from "@/core/components/ui/Tip";
 import { cn } from "@/core/lib/utils";
 import { splitFilePath } from "@/core/git/utils/commitInfo";
+import { commitFileTabId, useCommitFileModeStore, type CommitFileMode } from "../commitFileMode";
 
 export type CommitFile = Awaited<ReturnType<NonNullable<typeof window.electron>["git"]["getCommitFiles"]>>[number];
 
@@ -24,24 +25,32 @@ const FileTypeIcon = ({ name }: { name: string }) =>
     ? <Infinity size={14} className="text-accent flex-shrink-0" />
     : <VSCodeFileIcon name={name} size={14} />;
 
-/** Opens the diff of one file in a commit against its first parent. */
-export const useOpenCommitFileDiff = () => {
+/**
+ * Opens one file of a commit. Changes and the file as it was share one tab, with a
+ * Changes | File switch in its header; `mode` picks which side it shows.
+ */
+export const useOpenCommitFile = () => {
   const { mutate: addPanelTab } = useAddPanelTab();
   const repoPath = useSelectedGitRepo();
-  return useCallback((commitHash: string, shortHash: string, filePath: string) => {
-    const { name } = splitFilePath(filePath);
+  return useCallback((commitHash: string, shortHash: string, file: Pick<CommitFile, "path" | "status" | "oldPath">, mode: CommitFileMode) => {
+    const { name } = splitFilePath(file.path);
+    const id = commitFileTabId(commitHash, file.path);
+    useCommitFileModeStore.getState().setMode(id, file.status === "D" ? "changes" : mode);
     addPanelTab({
       panelId: "main",
       tab: {
-        id: `diff-commit-${commitHash}-${filePath}`,
+        id,
         type: "diff",
-        title: `${shortHash}^ >>> ${shortHash} | ${name}`,
-        source: filePath,
+        title: `${name} (${shortHash})`,
+        source: file.path,
         meta: {
           baseBranch: `${commitHash}^`,
           compareBranch: commitHash,
-          filePath,
+          filePath: file.path,
+          oldPath: file.oldPath ?? undefined,
+          deleted: file.status === "D",
           isWorkingDirectory: false,
+          commitFile: true,
           repoPath,
         },
       } as any,
@@ -72,39 +81,19 @@ export const useOpenCommitChanges = () => {
 };
 
 const CommitFileRow = memo(({ file, commitHash, shortHash }: { file: CommitFile; commitHash: string; shortHash: string }) => {
-  const { mutate: addPanelTab } = useAddPanelTab();
-  const repoPath = useSelectedGitRepo();
-  const openDiff = useOpenCommitFileDiff();
+  const openFile = useOpenCommitFile();
+  const openDiff = () => openFile(commitHash, shortHash, file, "changes");
+  const viewFile = () => openFile(commitHash, shortHash, file, "file");
   const { name, dir } = splitFilePath(file.path);
   const status = STATUS_META[file.status] ?? STATUS_META.M;
   const fullPathLabel = file.oldPath ? `${file.oldPath} → ${file.path}` : file.path;
-
-  const viewFile = () => {
-    addPanelTab({
-      panelId: "main",
-      tab: {
-        id: `view-file-${commitHash}-${file.path}`,
-        type: "diff",
-        title: `${name} (${shortHash})`,
-        source: file.path,
-        meta: {
-          baseBranch: commitHash,
-          compareBranch: commitHash,
-          filePath: file.path,
-          isWorkingDirectory: false,
-          viewOnly: true,
-          repoPath,
-        },
-      } as any,
-    });
-  };
 
   return (
     <div
       role="button"
       tabIndex={-1}
       title={`${fullPathLabel} • ${status.label}`}
-      onClick={() => openDiff(commitHash, shortHash, file.path)}
+      onClick={openDiff}
       className="group/file flex items-center gap-1.5 h-[22px] pl-1 pr-2 cursor-pointer hover:bg-hover text-xs"
     >
       <FileTypeIcon name={name} />
@@ -114,7 +103,7 @@ const CommitFileRow = memo(({ file, commitHash, shortHash }: { file: CommitFile;
       <div className="hidden group-hover/file:flex items-center gap-0.5 flex-shrink-0">
         <Tip label="Open Changes" side="top" align="center">
           <button
-            onClick={(e) => { e.stopPropagation(); openDiff(commitHash, shortHash, file.path); }}
+            onClick={(e) => { e.stopPropagation(); openDiff(); }}
             className="p-0.5 rounded text-comment hover:text-text hover:bg-active"
             aria-label="Open Changes"
           >
