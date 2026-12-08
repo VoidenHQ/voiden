@@ -175,6 +175,9 @@ interface ResponseStore {
   /** Record a single request completion (success or failure) for an active batch run. */
   recordBatchRequestResult: (tabId: string, succeeded: boolean) => void;
 
+  /** Remove a pre-counted section from the batch total when execution finds it isn't a request. */
+  excludeBatchRequest: (tabId: string) => void;
+
   /** Mark an active batch run as finished while keeping its summary counters visible. */
   finishBatchProgress: (tabId: string) => void;
 
@@ -456,6 +459,24 @@ export const useResponseStore = create<ResponseStore>()(
                 succeeded: nextSucceeded,
                 failed: nextFailed,
                 pending: nextPending,
+              },
+            },
+          };
+        }),
+
+      excludeBatchRequest: (tabId) =>
+        set((state) => {
+          const current = state.batchProgressByTab[tabId];
+          if (!current || current.total <= 0) return state;
+          const nextTotal = current.total - 1;
+          return {
+            batchProgressByTab: {
+              ...state.batchProgressByTab,
+              [tabId]: {
+                ...current,
+                total: nextTotal,
+                executed: Math.min(current.executed, nextTotal),
+                pending: Math.max(0, nextTotal - current.executed),
               },
             },
           };

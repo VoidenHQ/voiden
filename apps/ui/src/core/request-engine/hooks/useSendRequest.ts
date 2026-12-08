@@ -266,7 +266,11 @@ export const useSendRestRequest = (_editor: Editor) => {
           if ((err instanceof Error && err.name === "AbortError") || signal.aborted) break;
           if (err instanceof NotARequestError) {
             // Section has no request blocks (e.g. documentation-only) — skip
-            // it silently, leave no entry in the response panel.
+            // it silently, leave no entry in the response panel. If the pre-count
+            // thought it was a request, drop it from Total so Pending reaches 0.
+            if (tabId && executableSections.has(sectionIdx)) {
+              useResponseStore.getState().excludeBatchRequest(tabId);
+            }
             continue;
           }
           // The section's request-separator label/color, so the error card

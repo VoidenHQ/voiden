@@ -137,6 +137,23 @@ describe("useResponseStore batch execution progress", () => {
     store.setLoading(true, "tab-1");
     expect(useResponseStore.getState().batchProgressByTab["tab-1"]).toBeUndefined();
   });
+
+  it("drops a pre-counted section that turns out not to be a request so the run ends Completed", () => {
+    const store = useResponseStore.getState();
+    store.startBatchProgress("tab-1", 3);
+    store.recordBatchRequestResult("tab-1", true);
+    store.excludeBatchRequest("tab-1");
+    store.recordBatchRequestResult("tab-1", true);
+    store.finishBatchProgress("tab-1");
+    expect(useResponseStore.getState().batchProgressByTab["tab-1"]).toEqual({
+      total: 2,
+      executed: 2,
+      succeeded: 2,
+      failed: 0,
+      pending: 0,
+      isRunning: false,
+    });
+  });
 });
 
 describe("BatchExecutionSummary component", () => {
