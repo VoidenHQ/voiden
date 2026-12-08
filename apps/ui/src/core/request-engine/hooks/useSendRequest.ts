@@ -19,6 +19,11 @@ import { useVoidenEditorStore } from "@/core/editors/voiden/VoidenEditor";
 import { expandLinkedFilesInDoc } from "@/core/editors/voiden/utils/expandLinkedBlocks";
 import { UnresolvedVariablesError } from "../utils/collectUnresolvedVariables";
 import { getSectionLabelAndColorByIndex } from "@/core/editors/voiden/extensions/sectionIndicator";
+import {
+  getExecutableSectionIndices,
+  isBatchResponseSuccess,
+  splitDocumentIntoSections,
+} from "../utils/batchExecution";
 
 export const useSendRestRequest = (_editor: Editor) => {
   // Always use the main VoidenEditor, not the passed editor.
@@ -196,64 +201,69 @@ export const useSendRestRequest = (_editor: Editor) => {
     if (!editor || runAllRef.current) return;
     runAllRef.current = true;
 
-    // Opened lazily the first time a section actually builds a request — if
-    // every section in the file is documentation-only, the panel never opens.
-    let panelOpened = false;
-    const onRequestBuilt = async () => {
-      if (panelOpened) return;
-      panelOpened = true;
-      await showResponsePanel();
-    };
-
-    // Count total sections from the expanded document (linkedFile nodes are inlined so
-    // their request-separator nodes are included in the count).
-    let docForCounting = editor.getJSON();
-    const hasLinkedFiles = docForCounting.content?.some((n: any) => n.type === "linkedFile");
-    if (hasLinkedFiles) {
-      try {
-        docForCounting = (await expandLinkedFilesInDoc(docForCounting, (editor as any).schema)) as typeof docForCounting;
-      } catch {
-        toast.error("Could not load linked files. Fix any broken file links and try again.");
-        return;
-      }
-    }
-
-    let sectionCount = 1;
-    let firstNodeIsSeparator = false;
-    let firstChild = true;
-    // docForCounting is JSON — node type is child.type (string), not child.type.name
-    docForCounting.content?.forEach((child: any) => {
-      const typeName: string = typeof child.type === "string" ? child.type : child.type?.name ?? "";
-      if (firstChild && typeName === "request-separator") firstNodeIsSeparator = true;
-      firstChild = false;
-      if (typeName === "request-separator") sectionCount++;
-    });
-    const startSection = firstNodeIsSeparator ? 1 : 0;
-
-    useResponseStore.getState().setLoading(true, activeDocument?.id);
-    abortControllerRef.current = new AbortController();
+    const tabId = activeDocument?.id ?? null;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const { signal } = controller;
+    let totalExecutable = 0;
 
     try {
-      for (let sectionIdx = startSection; sectionIdx < sectionCount; sectionIdx++) {
-        if (abortControllerRef.current?.signal.aborted) break;
+      // Opened lazily the first time a section actually builds a request — if
+      // every section in the file is documentation-only, the panel never opens.
+      let panelOpened = false;
+      const onRequestBuilt = async () => {
+        if (panelOpened) return;
+        panelOpened = true;
+        await showResponsePanel();
+      };
+
+      // Count total request-bearing sections from the expanded document (linkedFile nodes
+      // are inlined so their request-separator nodes are included in the count, while
+      // documentation-only sections are excluded so Total stays fixed).
+      let docForCounting = editor.getJSON();
+      const hasLinkedFiles = docForCounting.content?.some((n: any) => n.type === "linkedFile");
+      if (hasLinkedFiles) {
+        try {
+          docForCounting = (await expandLinkedFilesInDoc(docForCounting, (editor as any).schema)) as typeof docForCounting;
+        } catch {
+          toast.error("Could not load linked files. Fix any broken file links and try again.");
+          return;
+        }
+      }
+
+      const split = splitDocumentIntoSections(docForCounting);
+      const executableSections = await getExecutableSectionIndices(split);
+      totalExecutable = executableSections.size;
+
+      useResponseStore.getState().setLoading(true, tabId);
+      if (tabId && totalExecutable > 0) {
+        useResponseStore.getState().startBatchProgress(tabId, totalExecutable);
+      }
+
+      for (let sectionIdx = split.startSection; sectionIdx < split.sectionCount; sectionIdx++) {
+        if (signal.aborted) break;
         // Re-set currentRequestTabId/SectionIndex before each section so the
         // response handler finds the right tab, and so a failure raised before
         // any response comes back (e.g. an unresolved-variable error, thrown
         // during variable resolution — before a request is even built) gets
         // attributed to *this* section instead of always falling back to
         // section 0 (both get cleared after each response/error).
-        useResponseStore.getState().setCurrentRequestTabId(activeDocument?.id ?? null);
+        useResponseStore.getState().setCurrentRequestTabId(tabId);
         useResponseStore.getState().setCurrentRequestSectionIndex(sectionIdx);
         try {
-          await requestOrchestrator.executeRequest(
+          const response = await requestOrchestrator.executeRequest(
             editor,
             activeEnv,
-            abortControllerRef.current.signal,
+            signal,
             { sectionIndex: sectionIdx, filePath: activeDocument?.source ?? undefined },
             onRequestBuilt
           );
+          if (signal.aborted) break;
+          if (tabId && executableSections.has(sectionIdx)) {
+            useResponseStore.getState().recordBatchRequestResult(tabId, isBatchResponseSuccess(response));
+          }
         } catch (err) {
-          if (err instanceof Error && err.name === "AbortError") break;
+          if ((err instanceof Error && err.name === "AbortError") || signal.aborted) break;
           if (err instanceof NotARequestError) {
             // Section has no request blocks (e.g. documentation-only) — skip
             // it silently, leave no entry in the response panel.
@@ -268,20 +278,35 @@ export const useSendRestRequest = (_editor: Editor) => {
             // unresolved placeholder in one section shouldn't prevent every
             // later section in the file from running.
             handleSendError(err, sectionMeta);
+            if (tabId && executableSections.has(sectionIdx)) {
+              useResponseStore.getState().recordBatchRequestResult(tabId, false);
+            }
             continue;
           }
           // Continue to next section on individual failure
           console.warn(`[runAll] Section ${sectionIdx} failed:`, err);
           handleSendError(err, sectionMeta);
+          if (tabId && executableSections.has(sectionIdx)) {
+            useResponseStore.getState().recordBatchRequestResult(tabId, false);
+          }
         }
       }
       queryClient.invalidateQueries({ queryKey: ["void-variable-keys"] });
       queryClient.invalidateQueries({ queryKey: ["void-variable-data"] });
     } catch (error) {
-      if (!(error instanceof Error && error.name === "AbortError")) {
+      if (!(error instanceof Error && error.name === "AbortError") && !signal.aborted) {
         handleSendError(error);
       }
     } finally {
+      if (tabId && totalExecutable > 0) {
+        useResponseStore.getState().finishBatchProgress(tabId);
+      }
+      if (useResponseStore.getState().isLoading) {
+        useResponseStore.getState().setLoading(false);
+      }
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
       runAllRef.current = false;
     }
   };

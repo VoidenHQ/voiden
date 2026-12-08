@@ -25,6 +25,7 @@ import { Tip } from "@/core/components/ui/Tip";
 import { SearchPanelView } from "@/core/editors/code/lib/components/SearchPanelView";
 import { NoGlobalSearchContext } from "@/core/editors/code/lib/components/CodeEditor";
 import { SectionHeaderActions } from "./SectionHeaderActions";
+import { BatchExecutionSummary } from "./BatchExecutionSummary";
 import { ResponseDiffView } from "./ResponseDiffView";
 import { runKey, useResponseRunsStore } from "../stores/responseRunsStore";
 
@@ -120,15 +121,21 @@ export function ResponsePanelContainer() {
   // Narrow selector: only subscribe to the two fields that affect rendering.
   // Action methods and getters are read from the store singleton to avoid
   // triggering re-renders on every scroll-position or tab-ID write.
-  const { isLoading, responses } = useResponseStore(
-    useShallow((s) => ({ isLoading: s.isLoading, responses: s.responses }))
+  const { isLoading, responses, batchProgressByTab } = useResponseStore(
+    useShallow((s) => ({
+      isLoading: s.isLoading,
+      responses: s.responses,
+      batchProgressByTab: s.batchProgressByTab,
+    }))
   );
+  const activeBatchProgress = activeTabId ? batchProgressByTab[activeTabId] : undefined;
   const compareOpen = useResponseRunsStore((s) => s.compareOpen);
   // Subscribed so a section's Compare follows its request (runKey reads this map).
   const sectionIds = useResponseRunsStore((s) => s.sectionIds);
   const {
     setActiveTabId,
     hydrateResponse,
+    clearBatchProgress,
     getActiveResponseNodeForTab,
     setActiveResponseNodeForTab,
     getResponsePanelScrollForTab,
@@ -701,6 +708,14 @@ export function ResponsePanelContainer() {
             onReplaceAll={() => {}}
           />
         </div>
+      )}
+
+      {/* Batch execution summary ("Run All") — stays visible during and after completion */}
+      {activeTabId && activeBatchProgress && (
+        <BatchExecutionSummary
+          progress={activeBatchProgress}
+          onDismiss={() => clearBatchProgress(activeTabId)}
+        />
       )}
 
       {/* Content area */}
