@@ -51,13 +51,19 @@ export interface SecureRequestAdapter {
   getDispatcher?(
     url: string,
     clientCertificate?: ClientCertificateConnectOptions,
-    options?: { disableTlsVerification?: boolean; singleConnection?: boolean },
+    options?: { disableTlsVerification?: boolean; singleConnection?: boolean; timeoutMs?: number },
   ): {
     dispatcher?: any
     proxyInfo?: any
     /** Real TLS details of the connection, read after the response arrives. */
     getTlsInfo?: () => any
+    /** Optional cleanup hook called after the request finishes. */
+    close?: () => Promise<void>
   }
+  /** Optional abort signal to cancel the request externally. */
+  signal?: AbortSignal
+  /** Optional per-request timeout in milliseconds (`0` disables the default timeout). */
+  timeoutMs?: number
   /**
    * Resolve the mTLS client certificate for a URL (see resolveClientCertificate).
    * `choice` is the request's `client_certificate` option: `auto`, `none` or a profile name.
@@ -186,6 +192,50 @@ async function resolveRequestField(
   }
 
   return { key, value }
+}
+
+function createRequestAbortControl(
+  externalSignal?: AbortSignal,
+  timeoutMs?: number,
+): { signal?: AbortSignal; cleanup: () => void } {
+  const hasTimeout = typeof timeoutMs === 'number' && timeoutMs > 0
+  if (!externalSignal && !hasTimeout) {
+    return { signal: undefined, cleanup: () => {} }
+  }
+  if (externalSignal && !hasTimeout) {
+    return { signal: externalSignal, cleanup: () => {} }
+  }
+
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  const onExternalAbort = () => {
+    controller.abort((externalSignal as any)?.reason ?? new Error('Request aborted'))
+  }
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      onExternalAbort()
+      return { signal: controller.signal, cleanup: () => {} }
+    }
+    externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+  }
+
+  if (hasTimeout) {
+    timer = setTimeout(() => {
+      const timeoutErr = new Error(`Request timed out after ${timeoutMs}ms`)
+      timeoutErr.name = 'TimeoutError'
+      controller.abort(timeoutErr)
+    }, timeoutMs)
+  }
+
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      if (timer !== undefined) clearTimeout(timer)
+      if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort)
+    },
+  }
 }
 
 // ─── Main executor ────────────────────────────────────────────────────────────
@@ -483,23 +533,37 @@ export async function executeSecureRequest(
   let proxyInfo: any
   let clientCertificateProfile: string | undefined
   let getTlsInfo: (() => any) | undefined
+  let closeAdapterDispatcher: (() => Promise<void>) | undefined
+  const effectiveTimeoutMs =
+    typeof adapter.timeoutMs === 'number'
+      ? adapter.timeoutMs
+      : typeof requestState.metadata?.timeout === 'number'
+        ? requestState.metadata.timeout
+        : undefined
   if (adapter.getDispatcher) {
     const clientCertificate = adapter.resolveClientCertificate
       ? await adapter.resolveClientCertificate(url, requestState.metadata?.client_certificate)
       : null
     clientCertificateProfile = clientCertificate?.profile
-    // Unchanged for every request but NTLM: the adapter still gets just the TLS override.
-    const dispatcherOptions = singleConnection
-      ? { ...tlsOverride(requestState), singleConnection: true }
-      : tlsOverride(requestState)
-    const { dispatcher, proxyInfo: pi, getTlsInfo: gt } = adapter.getDispatcher(url, clientCertificate?.connect, dispatcherOptions)
+    // Only include defined override flags so callers and existing tests keep the
+    // exact `{ disableTlsVerification }` / `undefined` shape when no timeout/singleConnection is set.
+    const rawOptions: { disableTlsVerification?: boolean; singleConnection?: boolean; timeoutMs?: number } = {
+      ...(tlsOverride(requestState) ?? {}),
+      ...(singleConnection ? { singleConnection: true } : {}),
+      ...(effectiveTimeoutMs !== undefined ? { timeoutMs: effectiveTimeoutMs } : {}),
+    }
+    const dispatcherOptions = Object.keys(rawOptions).length > 0 ? rawOptions : undefined
+    const { dispatcher, proxyInfo: pi, getTlsInfo: gt, close } = adapter.getDispatcher(url, clientCertificate?.connect, dispatcherOptions)
     if (dispatcher) fetchOptions.dispatcher = dispatcher
     proxyInfo = pi
     getTlsInfo = gt
+    closeAdapterDispatcher = close
   }
   // No dispatcher from the caller (the headless runner): NTLM still needs its one connection.
   const ownDispatcher = singleConnection && !fetchOptions.dispatcher ? createSingleConnectionDispatcher() : undefined
   if (ownDispatcher) fetchOptions.dispatcher = ownDispatcher.dispatcher
+  const abortControl = createRequestAbortControl(adapter.signal, effectiveTimeoutMs)
+  if (abortControl.signal) fetchOptions.signal = abortControl.signal
 
   // ── 11. Add default HTTP headers ──────────────────────────────────────────
   addDefaultHttpHeaders(headers, url)
@@ -532,7 +596,9 @@ export async function executeSecureRequest(
         : await fetch(url, fetchOptions as RequestInit)
     buffer = response.body ? await response.arrayBuffer() : null
   } finally {
+    abortControl.cleanup()
     await ownDispatcher?.close().catch(() => {})
+    await closeAdapterDispatcher?.().catch(() => {})
   }
 
   // ── 13. Build request metadata for display ────────────────────────────────

@@ -76,3 +76,18 @@ export {
 } from './mcpInstall.js'
 
 export { MCP_SKILL_MARKDOWN } from './skillContent.js'
+
+export type {
+  ScriptKeyValueItem,
+  ScriptHeadersInput,
+  ScriptSendRequestOptions,
+  ScriptResponseCookie,
+  ScriptResponse,
+} from './scriptRequest.js'
+export {
+  normalizeScriptKeyValueList,
+  parseSetCookieHeaders,
+  normalizeScriptRequest,
+  toScriptResponse,
+  executeScriptRequest,
+} from './scriptRequest.js'
