@@ -90,6 +90,22 @@ describe("batchExecution utilities", () => {
     expect(isBatchResponseSuccess({ statusCode: 200, error: "Post-script failed" })).toBe(false);
     expect(isBatchResponseSuccess(null)).toBe(false);
   });
+
+  it("counts MCP connection sections as requests", () => {
+    const mcp = [{ type: "mcp-connection", content: [{ type: "mcpurl", content: [{ type: "text", text: "http://x/mcp" }] }] }];
+    const emptyMcp = [{ type: "mcp-connection", content: [{ type: "mcpurl", content: [] }] }];
+    expect(sectionHasRequestBlock(mcp, () => false)).toBe(true);
+    expect(sectionHasRequestBlock(emptyMcp, () => false)).toBe(false);
+  });
+
+  it("lets assertions decide when present", () => {
+    const passing = { totalAssertions: 2, failedAssertions: 0 };
+    const failing = { totalAssertions: 2, failedAssertions: 1 };
+    expect(isBatchResponseSuccess({ statusCode: 404, metadata: { assertionResults: passing } })).toBe(true);
+    expect(isBatchResponseSuccess({ statusCode: 200, metadata: { assertionResults: failing } })).toBe(false);
+    expect(isBatchResponseSuccess({ statusCode: 0, error: "fetch failed", metadata: { assertionResults: passing } })).toBe(false);
+    expect(isBatchResponseSuccess({ statusCode: 404, metadata: { assertionResults: { totalAssertions: 0 } } })).toBe(false);
+  });
 });
 
 describe("useResponseStore batch execution progress", () => {

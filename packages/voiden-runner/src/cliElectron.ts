@@ -22,6 +22,7 @@ import {
   type SecureRequestAdapter,
   type ScriptSendRequestOptions,
   type ScriptResponse,
+  describeRequestError,
 } from '@voiden/executors'
 import type { RestApiRequestState } from '@voiden/sdk'
 import { readFile } from 'node:fs/promises'
@@ -196,8 +197,8 @@ async function sendSecure(
 
   } catch (error: any) {
     return {
-      statusText: error?.cause?.message ? `${error.message}: ${error.cause.message}` : (error?.message || 'Request failed'),
-      error:      error?.cause?.message ? `${error.message}: ${error.cause.message}` : (error?.message || 'Request failed'),
+      statusText: describeRequestError(error),
+      error:      describeRequestError(error),
     }
   }
 }

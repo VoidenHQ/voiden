@@ -283,10 +283,11 @@ export async function executeSecureRequest(
   }
 
   // ── 4. Replace variables in path params ──────────────────────────────────
+  // Validated like query params, so an undefined {{var}} stops the request
+  // instead of being sent URL-encoded as %7B%7Bvar%7D%7D.
   for (const p of requestState.pathParams ?? []) {
-    if (p.enabled !== false) {
-      url = url.replace(`{${p.key}}`, encodeURIComponent(await rv(p.value)))
-    }
+    const resolved = await resolveRequestField(p, rv)
+    if (resolved) url = url.replace(`{${p.key}}`, encodeURIComponent(resolved.value))
   }
 
   // ── 5. Replace variables in body text ────────────────────────────────────

@@ -244,8 +244,18 @@ function toRunResult(response: PipelineResponse, url: string, startMs: number): 
   const protocol = response.protocol ?? 'rest'
   const isHttpLike = protocol === 'rest' || protocol === 'http' || protocol === 'https'
   const statusCode = response.statusCode ?? 0
-  const success = !response.error && (
-    isHttpLike ? (statusCode >= 200 && statusCode < 400) : statusCode > 0
+  // When the request has assertions (from simple-assertions or script
+  // voiden.assert), they decide: an expected 404 with passing assertions
+  // passes, and a 200 with a failing assertion fails. Without assertions,
+  // fall back to the status code. A transport error always fails.
+  const entries: any[] = Array.isArray(response.metadata?.reportEntries) ? response.metadata.reportEntries : []
+  const checks: Array<{ passed?: unknown }> = entries.filter(e => typeof e?.passed === 'boolean')
+  const scriptCrashed = entries.some(e =>
+    e?.type === 'log' && e?.level === 'error' && /^Script error:/.test(String(e?.message ?? '')))
+  const success = !response.error && !scriptCrashed && (
+    checks.length > 0
+      ? checks.every(e => e.passed === true)
+      : isHttpLike ? (statusCode >= 200 && statusCode < 400) : statusCode > 0
   )
 
   const result: RunResult = {
