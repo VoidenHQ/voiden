@@ -315,7 +315,10 @@ class RequestOrchestratorImpl implements RequestOrchestrator {
         response.__sectionLabel = resolvedSectionLabel;
       } else if (resolvedSectionIndex === 0) {
         // First section has no separator — get label from the editor's store
-        const label = getFirstSectionLabel(editor.view?.dom ?? null);
+        // A headless editor (an old version run from Commit History) has no view to read.
+        let dom: HTMLElement | null = null;
+        try { dom = editor.view?.dom ?? null; } catch { /* not mounted */ }
+        const label = getFirstSectionLabel(dom);
         if (label && label !== "Request 1") {
           response.__sectionLabel = label;
         }

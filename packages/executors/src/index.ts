@@ -35,6 +35,9 @@ export {
   RESERVED_PROFILE_NAMES,
 } from './clientCertificates.js'
 
+export type { RequestAuth, ExecutorAuthType, PreparedAuth } from './auth/index.js'
+export { EXECUTOR_AUTH_TYPES, isExecutorAuth } from './auth/index.js'
+
 export * from './pipeline/index.js'
 
 export type { HeadlessEditor, RequestBuildHandler, ResponseProcessHandler } from './orchestrator.js'
@@ -73,3 +76,18 @@ export {
 } from './mcpInstall.js'
 
 export { MCP_SKILL_MARKDOWN } from './skillContent.js'
+
+export type {
+  ScriptKeyValueItem,
+  ScriptHeadersInput,
+  ScriptSendRequestOptions,
+  ScriptResponseCookie,
+  ScriptResponse,
+} from './scriptRequest.js'
+export {
+  normalizeScriptKeyValueList,
+  parseSetCookieHeaders,
+  normalizeScriptRequest,
+  toScriptResponse,
+  executeScriptRequest,
+} from './scriptRequest.js'

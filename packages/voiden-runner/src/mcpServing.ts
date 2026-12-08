@@ -159,7 +159,7 @@ export function registerFixedTools(
         filePath: z.string().describe('Path to the .void file, relative to the project root (or absolute).'),
         sectionLabel: z.string().optional().describe('Run only the section with this request-separator label. Omit to run the whole file.'),
         envFile: z.string().optional().describe('Path to a KEY=VALUE .env file to merge on top of system env, relative to the project root.'),
-        envVars: z.record(z.string()).optional().describe('Individual env var overrides, applied on top of envFile.'),
+        envVars: z.record(z.string(), z.string()).optional().describe('Individual env var overrides, applied on top of envFile.'),
       },
     },
     async ({ filePath, sectionLabel, envFile, envVars }: { filePath: string; sectionLabel?: string; envFile?: string; envVars?: Record<string, string> }) => {
@@ -194,7 +194,7 @@ export function registerFixedTools(
       inputSchema: {
         filePath: z.string().describe('Path to the .void file, relative to the project root (or absolute).'),
         requestUid: z.string().describe('The uid of the request block this result belongs to (from list_requests or run_request).'),
-        result: z.record(z.any()).describe('The `result` object for this request from run_request\'s response (i.e. one entry of its `results[].result` array, not the whole run_request response).'),
+        result: z.record(z.string(), z.any()).describe('The `result` object for this request from run_request\'s response (i.e. one entry of its `results[].result` array, not the whole run_request response).'),
       },
     },
     async ({ filePath, requestUid, result }: { filePath: string; requestUid: string; result: Record<string, any> }) => {

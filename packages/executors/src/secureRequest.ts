@@ -17,6 +17,7 @@ import { executeWebSocket } from './websocket.js'
 import { executeGrpc } from './grpc.js'
 import { executeMcpOperation } from './mcp.js'
 import type { ClientCertificateConnectOptions, ResolvedClientCertificate } from './clientCertificates.js'
+import { createSingleConnectionDispatcher, fetchWithDigest, fetchWithNtlm, prepareAuth, setHeader, signRequest } from './auth/index.js'
 import {
   assertNoUnresolvedTemplates,
   UnresolvedVariablesError,
@@ -42,17 +43,27 @@ export interface SecureRequestAdapter {
    *
    * `options.disableTlsVerification` is the request's `disable_tls_verification`
    * option; when present it overrides the app-wide setting for this request.
+   *
+   * `options.singleConnection` asks for a dispatcher that keeps every request to the origin on
+   * one connection. NTLM needs this: it authenticates the connection, and a normal pool opens a
+   * new one for a request that follows another straight away.
    */
   getDispatcher?(
     url: string,
     clientCertificate?: ClientCertificateConnectOptions,
-    options?: { disableTlsVerification?: boolean },
+    options?: { disableTlsVerification?: boolean; singleConnection?: boolean; timeoutMs?: number },
   ): {
     dispatcher?: any
     proxyInfo?: any
     /** Real TLS details of the connection, read after the response arrives. */
     getTlsInfo?: () => any
+    /** Optional cleanup hook called after the request finishes. */
+    close?: () => Promise<void>
   }
+  /** Optional abort signal to cancel the request externally. */
+  signal?: AbortSignal
+  /** Optional per-request timeout in milliseconds (`0` disables the default timeout). */
+  timeoutMs?: number
   /**
    * Resolve the mTLS client certificate for a URL (see resolveClientCertificate).
    * `choice` is the request's `client_certificate` option: `auto`, `none` or a profile name.
@@ -181,6 +192,50 @@ async function resolveRequestField(
   }
 
   return { key, value }
+}
+
+function createRequestAbortControl(
+  externalSignal?: AbortSignal,
+  timeoutMs?: number,
+): { signal?: AbortSignal; cleanup: () => void } {
+  const hasTimeout = typeof timeoutMs === 'number' && timeoutMs > 0
+  if (!externalSignal && !hasTimeout) {
+    return { signal: undefined, cleanup: () => {} }
+  }
+  if (externalSignal && !hasTimeout) {
+    return { signal: externalSignal, cleanup: () => {} }
+  }
+
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  const onExternalAbort = () => {
+    controller.abort((externalSignal as any)?.reason ?? new Error('Request aborted'))
+  }
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      onExternalAbort()
+      return { signal: controller.signal, cleanup: () => {} }
+    }
+    externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+  }
+
+  if (hasTimeout) {
+    timer = setTimeout(() => {
+      const timeoutErr = new Error(`Request timed out after ${timeoutMs}ms`)
+      timeoutErr.name = 'TimeoutError'
+      controller.abort(timeoutErr)
+    }, timeoutMs)
+  }
+
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      if (timer !== undefined) clearTimeout(timer)
+      if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort)
+    },
+  }
 }
 
 // ─── Main executor ────────────────────────────────────────────────────────────
@@ -471,27 +526,80 @@ export async function executeSecureRequest(
   }
 
   // ── 10. Apply dispatcher (proxy / TLS agent) ──────────────────────────────
+  // Advanced auth: the config's {{variables}} are resolved here, as for every other field.
+  const advancedAuth = await prepareAuth(requestState.auth, rv)
+  const singleConnection = advancedAuth?.type === 'ntlm'
+
   let proxyInfo: any
   let clientCertificateProfile: string | undefined
   let getTlsInfo: (() => any) | undefined
+  let closeAdapterDispatcher: (() => Promise<void>) | undefined
+  const effectiveTimeoutMs =
+    typeof adapter.timeoutMs === 'number'
+      ? adapter.timeoutMs
+      : typeof requestState.metadata?.timeout === 'number'
+        ? requestState.metadata.timeout
+        : undefined
   if (adapter.getDispatcher) {
     const clientCertificate = adapter.resolveClientCertificate
       ? await adapter.resolveClientCertificate(url, requestState.metadata?.client_certificate)
       : null
     clientCertificateProfile = clientCertificate?.profile
-    const { dispatcher, proxyInfo: pi, getTlsInfo: gt } = adapter.getDispatcher(url, clientCertificate?.connect, tlsOverride(requestState))
+    // Only include defined override flags so callers and existing tests keep the
+    // exact `{ disableTlsVerification }` / `undefined` shape when no timeout/singleConnection is set.
+    const rawOptions: { disableTlsVerification?: boolean; singleConnection?: boolean; timeoutMs?: number } = {
+      ...(tlsOverride(requestState) ?? {}),
+      ...(singleConnection ? { singleConnection: true } : {}),
+      ...(effectiveTimeoutMs !== undefined ? { timeoutMs: effectiveTimeoutMs } : {}),
+    }
+    const dispatcherOptions = Object.keys(rawOptions).length > 0 ? rawOptions : undefined
+    const { dispatcher, proxyInfo: pi, getTlsInfo: gt, close } = adapter.getDispatcher(url, clientCertificate?.connect, dispatcherOptions)
     if (dispatcher) fetchOptions.dispatcher = dispatcher
     proxyInfo = pi
     getTlsInfo = gt
+    closeAdapterDispatcher = close
   }
+  // No dispatcher from the caller (the headless runner): NTLM still needs its one connection.
+  const ownDispatcher = singleConnection && !fetchOptions.dispatcher ? createSingleConnectionDispatcher() : undefined
+  if (ownDispatcher) fetchOptions.dispatcher = ownDispatcher.dispatcher
+  const abortControl = createRequestAbortControl(adapter.signal, effectiveTimeoutMs)
+  if (abortControl.signal) fetchOptions.signal = abortControl.signal
 
   // ── 11. Add default HTTP headers ──────────────────────────────────────────
   addDefaultHttpHeaders(headers, url)
   fetchOptions.headers = headers
 
+  // ── 11b. Advanced auth ─────────────────────────────────────────────────────
+  // AWS Signature and Hawk sign the finished request, so they run now that the URL, headers and
+  // body are final. Digest and NTLM answer a challenge from the server and wrap the send below.
+  // The default headers ask the server to close the connection after each response. NTLM
+  // authenticates the connection, so for NTLM it has to stay open.
+  if (advancedAuth?.type === 'ntlm') setHeader(headers, 'Connection', 'keep-alive')
+  if (advancedAuth) {
+    // A body that can't be hashed up front (multipart, streams) is signed as UNSIGNED-PAYLOAD.
+    const sentBody = fetchOptions.body
+    const signableBody = sentBody === undefined || typeof sentBody === 'string' || sentBody instanceof Uint8Array
+      ? sentBody
+      : null
+    signRequest(advancedAuth, { method, url, headers, body: signableBody, contentType: requestState.contentType })
+  }
+
   // ── 12. Execute HTTP request ──────────────────────────────────────────────
-  const response = await fetch(url, fetchOptions as RequestInit)
-  const buffer = response.body ? await response.arrayBuffer() : null
+  const challengeContext = { url, init: fetchOptions, headers, config: advancedAuth?.config ?? {} }
+  let response: Response
+  let buffer: ArrayBuffer | null
+  try {
+    response = advancedAuth?.type === 'digest-auth'
+      ? await fetchWithDigest(challengeContext)
+      : advancedAuth?.type === 'ntlm'
+        ? await fetchWithNtlm(challengeContext)
+        : await fetch(url, fetchOptions as RequestInit)
+    buffer = response.body ? await response.arrayBuffer() : null
+  } finally {
+    abortControl.cleanup()
+    await ownDispatcher?.close().catch(() => {})
+    await closeAdapterDispatcher?.().catch(() => {})
+  }
 
   // ── 13. Build request metadata for display ────────────────────────────────
   const requestMetaHeaders = Object.entries(headers).map(([k, v]) => ({ key: k, value: v as string }))

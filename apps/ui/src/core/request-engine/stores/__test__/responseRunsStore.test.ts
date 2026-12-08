@@ -21,7 +21,7 @@ const flush = () => new Promise((r) => setTimeout(r, 450));
 
 beforeEach(() => {
   disk.clear();
-  useResponseRunsStore.setState({ runs: {}, nextId: {}, compareOpen: {}, tabSources: {}, lastDocs: {}, sectionIds: {} });
+  useResponseRunsStore.setState({ runs: {}, nextId: {}, compareOpen: {}, tabSources: {}, lastDocs: {}, sectionIds: {}, tabCommits: {} });
 });
 
 describe("responseRunsStore persistence", () => {
@@ -132,5 +132,86 @@ describe("responseRunsStore persistence", () => {
     const s = useResponseRunsStore.getState();
     expect(s.runs["t:#1"]).toBeUndefined();
     expect(s.runs["t:uid-x"].map((r) => r.bodyText)).toEqual(["new", "old"]);
+  });
+});
+
+describe("old version runs (#641)", () => {
+  it("tags an old version's runs with its commit and never saves them", async () => {
+    const store = useResponseRunsStore.getState();
+    store.setTabCommit("commit-tab", "abc1234");
+    store.record("commit-tab", 0, doc("old"));
+    await flush();
+
+    expect(useResponseRunsStore.getState().runs[runKey("commit-tab", 0)][0].commit).toBe("abc1234");
+    expect(disk.size).toBe(0);
+  });
+
+  it("borrows the current file's runs from an open tab without changing them", async () => {
+    const store = useResponseRunsStore.getState();
+    await store.linkTab("file-tab", "/proj/users.void");
+    store.record("file-tab", 0, doc("current one"));
+    store.record("file-tab", 0, doc("current two"));
+    await flush();
+    const before = structuredClone(disk.get("/proj/users.void"));
+
+    store.setTabCommit("commit-tab", "abc1234");
+    await store.borrowFileRuns("commit-tab", "default", "/proj/users.void");
+    store.record("commit-tab", 0, doc("old"));
+
+    const runs = useResponseRunsStore.getState().runs[runKey("commit-tab", 0)];
+    expect(runs.map((r) => [r.id, r.bodyText, r.commit ?? null, r.current ?? null])).toEqual([
+      [3, "old", "abc1234", null],
+      [2, "current two", null, true],
+      [1, "current one", null, true],
+    ]);
+    // The current file's own runs and saved data are untouched.
+    expect(useResponseRunsStore.getState().runs[runKey("file-tab", 0)].every((r) => !r.current && !r.commit)).toBe(true);
+    await flush();
+    expect(disk.get("/proj/users.void")).toEqual(before);
+  });
+
+  it("reads the current file's saved runs when it isn't open, and refreshes them on re-run", async () => {
+    const store = useResponseRunsStore.getState();
+    await store.linkTab("file-tab", "/proj/users.void");
+    store.record("file-tab", 0, doc("saved"));
+    await flush();
+    useResponseRunsStore.setState({ runs: {}, nextId: {}, tabSources: {}, lastDocs: {}, sectionIds: {} });
+
+    store.setTabCommit("commit-tab", "abc1234");
+    await store.borrowFileRuns("commit-tab", "default", "/proj/users.void");
+    store.record("commit-tab", 0, doc("old 1"));
+    await store.borrowFileRuns("commit-tab", "default", "/proj/users.void");
+    store.record("commit-tab", 0, doc("old 2"));
+
+    const runs = useResponseRunsStore.getState().runs[runKey("commit-tab", 0)];
+    // Borrowed once, not twice; ids stay unique.
+    expect(runs.map((r) => r.bodyText)).toEqual(["old 2", "old 1", "saved"]);
+    expect(new Set(runs.map((r) => r.id)).size).toBe(3);
+  });
+
+  it("keeps a current-file run made in the old version's tab when it runs again", async () => {
+    const store = useResponseRunsStore.getState();
+    await store.linkTab("file-tab", "/proj/users.void");
+    store.record("file-tab", 0, doc("saved"));
+    await flush();
+
+    store.setTabCommit("commit-tab", "abc1234");
+    await store.borrowFileRuns("commit-tab", "default", "/proj/users.void");
+    store.record("commit-tab", 0, doc("old"));
+    // "Compare with current": the current file runs in the same tab.
+    store.setTabCommit("commit-tab", null);
+    store.record("commit-tab", 0, doc("now"));
+    store.setTabCommit("commit-tab", "abc1234");
+    await store.borrowFileRuns("commit-tab", "default", "/proj/users.void");
+
+    const runs = useResponseRunsStore.getState().runs[runKey("commit-tab", 0)];
+    expect(runs.map((r) => [r.bodyText, r.commit ?? null, !!r.current, !!r.borrowed])).toEqual([
+      ["now", null, true, false],
+      ["old", "abc1234", false, false],
+      ["saved", null, true, true],
+    ]);
+    await flush();
+    // Still nothing saved for the old version's tab; the file's own record is unchanged.
+    expect((disk.get("/proj/users.void") as any).sections.default.runs.map((r: any) => r.bodyText)).toEqual(["saved"]);
   });
 });

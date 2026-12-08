@@ -13,6 +13,7 @@ export const gitApi = {
   getFileBlob: (ref: string | null, filePath: string, repo?: string | null) => ipcRenderer.invoke("git:getFileBlob", ref, filePath, repo),
   resolveBinaryConflict: (file: string, side: "current" | "incoming", repo?: string | null) => ipcRenderer.invoke("git:resolveBinaryConflict", file, side, repo),
   getRepoRoot: (repo?: string | null) => ipcRenderer.invoke("git:getRepoRoot", repo),
+  fileRevision: (absPath: string) => ipcRenderer.invoke("git:fileRevision", absPath),
   listRepos: (refresh?: boolean): Promise<{
     repos: { path: string; name: string; relativePath: string; branch: string | null }[];
     selected: string | null;

@@ -14,7 +14,7 @@ import { SendRequestButton } from "./SendRequestButton";
 import { ResponseViewer, type ResponseViewerHandle } from "./ResponseViewer";
 import { useMemo, useEffect, useCallback, useState, useRef, useSyncExternalStore } from "react";
 import { usePluginStore, type ResponsePanelSection } from "@/plugins";
-import { Search, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown } from "lucide-react";
+import { Search, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, GitCommitHorizontal } from "lucide-react";
 import { useGetPanelTabs } from "@/core/layout/hooks";
 import { parseMarkdown } from "@/core/editors/voiden/markdownConverter";
 import { getSchema } from "@tiptap/core";
@@ -25,6 +25,7 @@ import { Tip } from "@/core/components/ui/Tip";
 import { SearchPanelView } from "@/core/editors/code/lib/components/SearchPanelView";
 import { NoGlobalSearchContext } from "@/core/editors/code/lib/components/CodeEditor";
 import { SectionHeaderActions } from "./SectionHeaderActions";
+import { BatchExecutionSummary } from "./BatchExecutionSummary";
 import { ResponseDiffView } from "./ResponseDiffView";
 import { runKey, useResponseRunsStore } from "../stores/responseRunsStore";
 
@@ -106,6 +107,13 @@ export function ResponsePanelContainer() {
   const activeTab = panelData?.tabs?.find((tab) => tab.id === activeTabId);
   const isVoidFile = activeTab?.title?.endsWith(".void") ?? false;
   const activeFilePath = (activeTab as any)?.source || undefined;
+  // File-at-commit tabs can run the file as it was (#641); their responses are that version's.
+  const oldVersion = useMemo(() => {
+    const meta = (activeTab as any)?.meta;
+    return activeTab?.type === "diff" && !meta?.isWorkingDirectory && typeof meta?.compareBranch === "string" && /^[0-9a-f]{7,40}$/i.test(meta.compareBranch)
+      ? { shortHash: meta.compareBranch.slice(0, 7) }
+      : null;
+  }, [activeTab]);
 
   // All plugin-registered response panel sections with results for the active tab
   const pluginResponseSections = useRegisteredResponsePanelSections(activeTabId);
@@ -113,15 +121,21 @@ export function ResponsePanelContainer() {
   // Narrow selector: only subscribe to the two fields that affect rendering.
   // Action methods and getters are read from the store singleton to avoid
   // triggering re-renders on every scroll-position or tab-ID write.
-  const { isLoading, responses } = useResponseStore(
-    useShallow((s) => ({ isLoading: s.isLoading, responses: s.responses }))
+  const { isLoading, responses, batchProgressByTab } = useResponseStore(
+    useShallow((s) => ({
+      isLoading: s.isLoading,
+      responses: s.responses,
+      batchProgressByTab: s.batchProgressByTab,
+    }))
   );
+  const activeBatchProgress = activeTabId ? batchProgressByTab[activeTabId] : undefined;
   const compareOpen = useResponseRunsStore((s) => s.compareOpen);
   // Subscribed so a section's Compare follows its request (runKey reads this map).
   const sectionIds = useResponseRunsStore((s) => s.sectionIds);
   const {
     setActiveTabId,
     hydrateResponse,
+    clearBatchProgress,
     getActiveResponseNodeForTab,
     setActiveResponseNodeForTab,
     getResponsePanelScrollForTab,
@@ -639,6 +653,17 @@ export function ResponsePanelContainer() {
         )}
       </div>}
 
+      {/* An old version opened from Commit History (#641): say where these responses came from */}
+      {oldVersion && activeTabId && hasAnyResponse(responses[activeTabId]) && (
+        <div className="px-3 py-1 border-b border-border bg-accent/10 text-[11px] text-comment flex items-center gap-1.5 flex-shrink-0 min-w-0">
+          <GitCommitHorizontal size={12} className="text-accent flex-shrink-0" />
+          <span className="truncate">
+            Old version at <span className="font-mono text-accent">{oldVersion.shortHash}</span>, sent to today&apos;s API with the current environment.
+            Open <span className="text-text">Compare</span> to see it next to the current file.
+          </span>
+        </div>
+      )}
+
       {/* Hidden — mounts SendRequestButton for Cmd+Enter hotkey registration */}
       {isVoidFile && <div className="hidden"><SendRequestButton /></div>}
 
@@ -683,6 +708,14 @@ export function ResponsePanelContainer() {
             onReplaceAll={() => {}}
           />
         </div>
+      )}
+
+      {/* Batch execution summary ("Run All") — stays visible during and after completion */}
+      {activeTabId && activeBatchProgress && (
+        <BatchExecutionSummary
+          progress={activeBatchProgress}
+          onDismiss={() => clearBatchProgress(activeTabId)}
+        />
       )}
 
       {/* Content area */}

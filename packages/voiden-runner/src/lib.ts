@@ -8,6 +8,17 @@
 
 export { runVoidFile, getRequestPreview, findRequestBlock } from './runner.js'
 export type { RunOptions, SectionResult, RunFileResult, RawRequestInfo } from './runner.js'
+export { createCliElectron, createCliScriptSendRequest, replaceCliVariables } from './cliElectron.js'
+export type { CliElectron } from './cliElectron.js'
+export {
+  createCliDispatcher,
+  ensureUndiciAgent,
+  isHostBypassed,
+  resolveCliExtraCa,
+  resolveCliProxyForUrl,
+  resolveCliTlsDisabled,
+} from './dispatcher.js'
+export type { CliNetworkOptions, ResolvedCliProxy } from './dispatcher.js'
 
 export { collectVoidFiles, resolveFiles } from './discovery.js'
 
