@@ -109,7 +109,7 @@ AI Friendly:
 
 ## Install
 
-**Current version:** `2.4.1` (stable)
+**Current version:** `2.5.0` (stable)
 
 Download installers for macOS, Windows, and Linux from [voiden.md/download](https://voiden.md/download).
 Direct downloads are available for Apple Silicon and Intel macOS, Windows `.exe`, and Linux `.deb`, `.rpm`, and `.AppImage` builds.
