@@ -88,7 +88,14 @@ We welcome various types of contributions:
 1. Check if an issue already exists for what you want to work on
 2. For major changes, open an issue first to discuss your proposal
 3. For bug fixes, search existing issues or create a new one
-4. Comment on the issue to let others know you're working on it
+
+### Rules for Picking Up an Issue
+
+To avoid duplicated work and stale tickets, please follow these rules:
+
+1. **Ask before you start.** Before picking up any issue, comment on it saying you'd like to work on it. A maintainer will assign it to you. Please don't start work on an issue that is already assigned to someone else.
+2. **Stay active on your PR.** Once your PR is open, keep an eye on it and respond to review comments and requested changes.
+3. **One-week inactivity rule.** If there is no response from you for **1 week**, on either the assigned issue or review feedback on your PR, we may unassign you and the Voiden team may pick it up ourselves. If you need more time, just leave a comment and let us know.
 
 ## Pull Request Process
 
@@ -126,7 +133,7 @@ We welcome various types of contributions:
 
 6. **Create a Pull Request** from your fork to the main repository
 
-7. **Address review feedback** - Be responsive to comments and requested changes
+7. **Address review feedback** - Be responsive to comments and requested changes. PRs with no response for 1 week may be taken over by the Voiden team (see [Rules for Picking Up an Issue](#rules-for-picking-up-an-issue))
 
 ### Pull Request Guidelines
 
