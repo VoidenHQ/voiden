@@ -16,10 +16,13 @@ const REQUEST_NODE_TYPES = new Set([
   "smethod",
   "surl",
   "gqlurl",
+  // voiden-mcp-client (no outline asSectionField, so list it here like cmdAll.tsx does)
+  "mcp-connection",
+  "mcpurl",
 ]);
 
-const URL_CHILD_TYPES = new Set(["url", "surl", "gqlurl"]);
-const CONTAINER_NODE_TYPES = new Set(["request", "api", "socket-request"]);
+const URL_CHILD_TYPES = new Set(["url", "surl", "gqlurl", "mcpurl"]);
+const CONTAINER_NODE_TYPES = new Set(["request", "api", "socket-request", "mcp-connection"]);
 
 export interface VoidenDocNode {
   type?: string | { name?: string };
@@ -31,6 +34,9 @@ export interface VoidenDocNode {
 export interface BatchResponseLike {
   statusCode?: number;
   error?: unknown;
+  metadata?: {
+    assertionResults?: { totalAssertions?: number; failedAssertions?: number };
+  } | null;
 }
 
 export interface SplitDocumentSectionsResult {
@@ -182,8 +188,10 @@ export async function getExecutableSectionIndices(
 
 /**
  * Determines whether a completed `executeRequest` response counts as succeeded
- * in batch execution progress. HTTP 4xx/5xx statuses, statusCode `0`, null responses,
- * and returned `error` strings are all classified as failed.
+ * in batch execution progress. Null responses and returned `error` strings are
+ * failed. When the request has assertions they decide (an expected 404 with
+ * passing assertions succeeds), matching the CLI runner; otherwise HTTP 4xx/5xx
+ * and statusCode `0` are failed.
  *
  * @param response - Response returned by `requestOrchestrator.executeRequest`.
  * @returns `true` if the request succeeded, `false` otherwise.
@@ -192,6 +200,10 @@ export function isBatchResponseSuccess(response: BatchResponseLike | null | unde
   if (!response) return false;
   if (typeof response.error === "string" && response.error.trim().length > 0) return false;
   if (response.error) return false;
+  const assertions = response.metadata?.assertionResults;
+  if (assertions && (assertions.totalAssertions ?? 0) > 0) {
+    return (assertions.failedAssertions ?? 0) === 0;
+  }
   if (typeof response.statusCode === "number") {
     return response.statusCode > 0 && response.statusCode < 400;
   }
