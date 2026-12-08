@@ -467,6 +467,34 @@ export async function sendRequestHybrid(
         prerequestResult: request.preRequestResult,
         requestMeta: electronResponse.requestMeta,
       };
+
+      // No response came back (server down, DNS failure, ...). Still run the
+      // post-processing hooks so assertions report as failed instead of
+      // silently not running.
+      if (!isSpecialProtocol) {
+        const failedState: RestApiResponseState = {
+          status: 0,
+          statusText: electronResponse.statusText,
+          headers: [],
+          contentType: null,
+          body: null,
+          timing: { start: startTime, end: performance.now(), duration: errorResponse.elapsedTime },
+          bytesContent: 0,
+          url: electronResponse.requestMeta?.url || requestState.url,
+          error: errorResponse.error,
+          requestMeta: electronResponse.requestMeta,
+        };
+        try {
+          await hookRegistry.executeHooks(PipelineStage.PostProcessing, {
+            requestState,
+            responseState: failedState,
+            metadata,
+          });
+          errorResponse.metadata = failedState.metadata;
+        } catch (hookError) {
+          console.error("[sendRequestHybrid] post-processing after failed request:", hookError);
+        }
+      }
       return errorResponse;
     }
 

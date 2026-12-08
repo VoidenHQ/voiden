@@ -20,6 +20,7 @@ import {
   type ClientCertificateConnectOptions,
   type ScriptSendRequestOptions,
   type ScriptResponse,
+  describeRequestError,
 } from "@voiden/executors";
 import tls from "node:tls";
 import { getDispatcher } from "./dispatcher";
@@ -111,6 +112,8 @@ const gqlSubscriptionConfigs = new Map<string, { url: string; query: string; var
 // Periodic cleanup for inactive WebSocket connections
 const WS_INACTIVITY_TIMEOUT = 5 * 60 * 1000; // 5 minutes in milliseconds
 const CLEANUP_INTERVAL = 60 * 1000; // Check every minute
+/** When the cleanup first saw each gRPC connection, for ones that have no messages yet. */
+const grpcFirstSeen = new Map<string, number>();
 
 function startWebSocketCleanup() {
   setInterval(() => {
@@ -147,27 +150,36 @@ function startWebSocketCleanup() {
     }
 
     // Also cleanup gRPC connections
+    for (const id of grpcFirstSeen.keys()) {
+      if (!grpcRegistry.has(id)) grpcFirstSeen.delete(id); // closed elsewhere
+    }
     for (const [grpcId, g] of grpcRegistry.entries()) {
       const messages = grpcMessageStore.get(grpcId) || [];
+      // A connection with no messages yet is idle since it was first seen,
+      // not since the epoch — otherwise it is dropped on the first tick.
+      if (!grpcFirstSeen.has(grpcId)) grpcFirstSeen.set(grpcId, now);
       const lastMessageTime = messages.length > 0
         ? Math.max(...messages.map(msg => msg.timestamp))
-        : 0;
+        : grpcFirstSeen.get(grpcId)!;
 
       const inactiveTime = now - lastMessageTime;
       if (inactiveTime > WS_INACTIVITY_TIMEOUT) {
+        const notifyClosed = () => sendToWindow("grpc-stream-end", {
+          grpcId,
+          reason: 'Closed due to inactivity',
+        });
+        // Tell the UI for every call type, so a unary connection doesn't stay "Ready".
         if (g.call && typeof g.call.end === 'function') {
-          g.call.end(() => {
-            sendToWindow("grpc-stream-end", {
-              grpcId,
-              reason: 'Closed due to inactivity',
-            });
-          });
+          g.call.end(notifyClosed);
+        } else {
+          notifyClosed();
         }
 
         try {
-          g.client.close();
+          g.client?.close();
         } catch { }
         grpcRegistry.delete(grpcId);
+        grpcFirstSeen.delete(grpcId);
 
         setTimeout(() => {
           grpcMessageStore.delete(grpcId);
@@ -857,9 +869,7 @@ export function registerRequestIpcHandler() {
       // Node's fetch() wraps TLS/connection failures in a generic TypeError("fetch failed")
       // and puts the actual reason (e.g. "self-signed certificate", ERR_TLS_CERT_ALTNAME_INVALID)
       // on error.cause — surface it, or users just see "fetch failed" with no clue it's a cert issue.
-      const errorMessage = error?.cause?.message
-        ? `${error.message}: ${error.cause.message}`
-        : (error?.message || "Request failed");
+      const errorMessage = describeRequestError(error);
       const protocolType: string = requestState.protocolType || "";
 
       if (protocolType.toLowerCase() === "graphql") {
