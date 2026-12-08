@@ -32,6 +32,7 @@ import { TableCellAutocomplete, isTableCellAutocompleteOpen } from "./extensions
 import { isSlashMenuOpen } from "./SlashCommand";
 import { BlockMultiSelect } from "./extensions/BlockMultiSelect";
 import { IgnoreOverlayAttributes } from "./extensions/ignoreOverlayAttributes";
+import { VimDocumentMode } from "../vim/prosemirror/tiptapVim";
 
 // Extension to prevent markdown input rules in table cells and registered Voiden blocks.
 //
@@ -366,6 +367,7 @@ export const voidenExtensions: AnyExtension[] = [
   CopyExtension,
   PasteHandler,
   SeamlessNavigation,
+  VimDocumentMode, // Vim keybindings; does nothing until Settings > Editor > Vim mode is on
   VariableCapture,
   RequestSeparatorNode,
   MissingPluginBlock,

@@ -7,6 +7,7 @@ import ReactCodeMirror from "@uiw/react-codemirror";
 import { EditorView, keymap, ViewUpdate, Decoration, DecorationSet, ViewPlugin } from "@codemirror/view";
 import { Prec } from "@codemirror/state";
 import { useEditorStore } from "../voiden/VoidenEditor";
+import { vimCodeMirrorExtension } from "../vim/codemirror/cmVim";
 import { tags as t } from "@lezer/highlight";
 import { createTheme, type CreateThemeOptions } from "@uiw/codemirror-themes";
 import { linter, lintGutter } from "@codemirror/lint";
@@ -1078,6 +1079,8 @@ export const CodeEditor = memo(({ tabId, content, source, panelId, isActive = tr
       search({ top: true, createPanel: createHiddenSearchPanel }),
       // Tab accepts an open completion, like Enter
       tabAcceptsCompletion,
+      // Vim keybindings; inert until Settings > Editor > Vim mode is on
+      vimCodeMirrorExtension,
       Prec.highest(keymap.of([
         {
           key: "Mod-f", preventDefault: true, run: () => {
