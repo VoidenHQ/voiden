@@ -28,7 +28,8 @@ import {
   resolveLinkedFiles,
 } from '@voiden/executors'
 import type { PipelineResponse, LinkedBlockResolver } from '@voiden/executors'
-import { createCliElectron } from './cliElectron.js'
+import { MemoryJar, type FileJar } from '@voiden/executors'
+import { createCliElectron, type CookieRow } from './cliElectron.js'
 import { loadEnabledPlugins } from './plugins/loader.js'
 import { getInstalledPluginInfo } from './plugins/versionInfo.js'
 import { normalizeBlocks } from './blockSchemaRegistry.js'
@@ -293,6 +294,45 @@ export interface RunOptions {
    * already resolved for this same command.
    */
   projectRoot?: string
+  /**
+   * Cookies to send and store. Omit for a jar in memory that lives as long as `runtimeVars`
+   * does; pass false to send and store none.
+   */
+  cookieJar?: FileJar | MemoryJar | false
+}
+
+/** One in-memory jar per runtime-variables map, so cookies travel where variables do. */
+const memoryJars = new WeakMap<object, MemoryJar>()
+
+function memoryJarFor(runtimeVars: object): MemoryJar {
+  let jar = memoryJars.get(runtimeVars)
+  if (!jar) memoryJars.set(runtimeVars, jar = new MemoryJar())
+  return jar
+}
+
+/** The rows of a section's two-column table block (cookies-table, options-table). */
+function tableRows(blocks: any[], type: string): CookieRow[] {
+  const text = (node: any): string => node?.text ?? (node?.content ?? []).map(text).join('')
+  return blocks
+    .filter((block) => block.type === type)
+    .flatMap((block) => block.content ?? [])
+    .flatMap((table: any) => table.content ?? [])
+    .map((row: any) => {
+      const [key = '', value = ''] = (row.content ?? []).map((cell: any) => text(cell).trim())
+      return {
+        key,
+        value,
+        enabled: row.attrs?.disabled !== true,
+        omitIfUnresolved: row.attrs?.omitIfUnresolved === true,
+      }
+    })
+    .filter((row) => row.key && row.enabled)
+}
+
+/** `cookie_jar: false` in a section's options table. */
+function cookieJarTurnedOff(blocks: any[]): boolean {
+  return tableRows(blocks, 'options-table')
+    .some((row) => row.key === 'cookie_jar' && row.value.toLowerCase() === 'false')
 }
 
 export interface SectionResult {
@@ -370,7 +410,7 @@ export async function runVoidFile(
   // {{process.xxx}}, and projectRoot so a binary/multipart file field's
   // stored path (which can use the app's own legacy leading-slash
   // project-relative convention) resolves the same way the app itself does.
-  const ipcAdapter = createCliElectron(env, runtimeVars, options.projectRoot)
+  const cookieJar = options.cookieJar === false ? undefined : options.cookieJar ?? memoryJarFor(runtimeVars)
 
   const results: SectionResult[] = []
 
@@ -392,6 +432,9 @@ export async function runVoidFile(
     //    editor.__cliVars (→ voiden.variables.get/set — mutating this mutates runtimeVars)
     ;(editor as any).__cliEnv  = env
     ;(editor as any).__cliVars = runtimeVars   // shared reference — mutations propagate
+    ;(editor as any).__cliCookies = cookieJar  // → voiden.cookies in scripts
+    const requestJar = cookieJarTurnedOff(normalizedBlocks) ? undefined : cookieJar
+    const ipcAdapter = createCliElectron(env, runtimeVars, options.projectRoot, requestJar, tableRows(normalizedBlocks, 'cookies-table'))
 
     // Extract raw request info before executing — used to populate failure
     // results when the pipeline catches the error internally (e.g. unresolved

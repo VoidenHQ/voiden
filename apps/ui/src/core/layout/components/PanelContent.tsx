@@ -5,6 +5,7 @@ import { CodeEditor } from "@/core/editors/code/CodeEditor";
 import { ExtensionDetails } from "@/core/extensions/components/ExtensionDetails";
 import { VoidenEditor } from "@/core/editors/voiden/VoidenEditor";
 import { SettingsContent } from "@/core/settings/components/SettingsContent";
+import { CookieJarScreen } from "@/core/cookies/CookieJarScreen";
 import { usePluginStore, useEditorEnhancementStore } from "@/plugins";
 import { TerminalManager } from "@/core/terminal/components/TerminalManager";
 import StartScreen from "@/core/screens/StartScreen";
@@ -1079,6 +1080,15 @@ const PanelContentInner = ({ panelId }: { panelId: string }) => {
       }
     });
     return <EnvironmentEditor tabId={tabContent.tabId} />;
+  }
+
+  if (tabContent.type === "cookieJar") {
+    editorActions.forEach((action) => {
+      if (action && action.predicate) {
+        action.predicate({ title: '' });
+      }
+    });
+    return <CookieJarScreen />;
   }
 
   if (tabContent.type === "extensionDetails") {

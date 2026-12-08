@@ -1,4 +1,4 @@
-import { Copy, Minus, Settings, Sparkles, Square, X } from "lucide-react";
+import { Cookie, Copy, Minus, Settings, Sparkles, Square, X } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { RecentProjectsSelector } from "@/core/projects/components/RecentProjectsSelector";
 import { EnvSelector } from "./EnvSelector";
@@ -103,6 +103,18 @@ export const TopNavBar = ({ onShowAbout }: TopNavBarProps) => {
         <div></div>
         <RecentProjectsSelector />
         <EnvSelector />
+        <button
+          onClick={() => {
+            const existing = mainTabs?.tabs?.find((t: { type: string; id: string }) => t.type === "cookieJar");
+            if (existing) return activateTab({ panelId: "main", tabId: existing.id });
+            addPanelTab({ panelId: "main", tab: { id: crypto.randomUUID(), type: "cookieJar", title: "Cookies", source: null } });
+          }}
+          title="Cookies"
+          aria-label="Cookies"
+          className="h-full px-2 no-drag hover:bg-active flex items-center justify-center"
+        >
+          <Cookie size={14} />
+        </button>
         {topBarItems
           .filter((item) => (item.position ?? 'right') === 'left')
           .map((item) => (

@@ -960,6 +960,9 @@ export const ipcStateHandlers = () => {
       case "environmentEditor":
         return { type: "environmentEditor", tabId, title };
 
+      case "cookieJar":
+        return { type: "cookieJar", tabId, title };
+
       default:
         throw new Error("unsupported tab type");
     }

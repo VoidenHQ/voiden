@@ -21,6 +21,7 @@ import { registerPluginIpcHandlers } from "./main/ipc/plugins";
 import { registerPluginSettingsIpcHandlers } from "./main/ipc/pluginSettings";
 import { registerAppIpcHandlers } from "./main/ipc/app";
 import { registerRequestIpcHandler } from "./main/ipc/request";
+import { registerCookieIpcHandlers } from "./main/cookies";
 import { registerSearchIpcHandler } from "./main/ipc/search";
 import { registerContextMenuIpcHandlers } from "./main/ipc/contextMenus";
 import { registerThemeIpcHandlers } from "./main/ipc/themes";
@@ -188,6 +189,7 @@ app.on("ready", async () => {
   registerPluginSettingsIpcHandlers();
   registerAppIpcHandlers();
   registerRequestIpcHandler();
+  registerCookieIpcHandlers();
   registerSearchIpcHandler();
   registerContextMenuIpcHandlers();
   registerThemeIpcHandlers();

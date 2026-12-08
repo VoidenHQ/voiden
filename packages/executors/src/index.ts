@@ -38,6 +38,11 @@ export {
 export type { RequestAuth, ExecutorAuthType, PreparedAuth } from './auth/index.js'
 export { EXECUTOR_AUTH_TYPES, isExecutorAuth } from './auth/index.js'
 
+export type { StoredCookie, CookiePair, CookieJarAdapter, CookieOperation, SameSiteContext } from './cookies/jar.js'
+export { MemoryJar, matchCookies, storeResponseCookies, applyCookieOperations } from './cookies/jar.js'
+export type { CookieFile } from './cookies/fileStore.js'
+export { FileJar, COOKIES_FILE, cookieEnvironmentKey, readCookieFile, writeCookieFile, setCookieJarEnabled } from './cookies/fileStore.js'
+
 export * from './pipeline/index.js'
 
 export type { HeadlessEditor, RequestBuildHandler, ResponseProcessHandler } from './orchestrator.js'

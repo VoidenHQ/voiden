@@ -15,7 +15,7 @@
  */
 
 import { replaceEnvVars, executeSecureRequest } from '@voiden/executors'
-import type { SecureRequestAdapter } from '@voiden/executors'
+import type { CookieJarAdapter, SecureRequestAdapter } from '@voiden/executors'
 import type { RestApiRequestState } from '@voiden/sdk'
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
@@ -53,6 +53,14 @@ async function readProjectFile(filePath: string, projectRoot: string | undefined
   }
 }
 
+/** A row of the request's cookies table. */
+export interface CookieRow {
+  key: string
+  value: string
+  enabled: boolean
+  omitIfUnresolved: boolean
+}
+
 // ─── Core sendSecure — delegates to the shared executor ───────────────────────
 
 async function sendSecure(
@@ -65,6 +73,7 @@ async function sendSecure(
   const adapter: SecureRequestAdapter = {
     replaceVar: (text: string) => Promise.resolve(replaceEnvVars(text, env)),
     readFile: (filePath: string) => readProjectFile(filePath, projectRoot),
+    cookieJar: (requestState as any).__cliCookies,
     isElectron: false, // CLI: connect inline and return a report in the body
   }
 
@@ -128,7 +137,7 @@ async function sendSecure(
 
 // ─── Public factory ───────────────────────────────────────────────────────────
 
-export function createCliElectron(env: Record<string, string>, runtimeVars: Record<string, any> = {}, projectRoot?: string) {
+export function createCliElectron(env: Record<string, string>, runtimeVars: Record<string, any> = {}, projectRoot?: string, cookieJar?: CookieJarAdapter, cookies: CookieRow[] = []) {
   return {
     isApp: false,
 
@@ -139,7 +148,15 @@ export function createCliElectron(env: Record<string, string>, runtimeVars: Reco
        * without changing the RestApiRequestState interface.
        */
       sendSecure: (requestState: RestApiRequestState, signalState?: any) =>
-        sendSecure({ ...requestState, __cliEnv: env, __cliProjectRoot: projectRoot } as any, signalState),
+        sendSecure({
+          ...requestState,
+          // The cookies table is read by the runner, for every protocol. {{process.xxx}} is filled
+          // in here because preSendProcess has already run; the executor does the env variables.
+          cookies: (applyProcessVarsToState({ headers: cookies } as any, runtimeVars) as any).headers,
+          __cliEnv: env,
+          __cliProjectRoot: projectRoot,
+          __cliCookies: cookieJar,
+        } as any, signalState),
     },
 
     env: {

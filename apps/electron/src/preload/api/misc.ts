@@ -290,6 +290,14 @@ export const envApi = {
     ipcRenderer.invoke("env:renameProfile", { oldName, newName }),
 };
 
+export const cookiesApi = {
+  state: () => ipcRenderer.invoke("cookies:state"),
+  list: () => ipcRenderer.invoke("cookies:list"),
+  apply: (operations: unknown[], url?: string) => ipcRenderer.invoke("cookies:apply", operations, url),
+  edit: (operations: unknown[]) => ipcRenderer.invoke("cookies:edit", operations),
+  setEnabled: (enabled: boolean) => ipcRenderer.invoke("cookies:setEnabled", enabled),
+};
+
 export const requestApi = {
   /**
    * Send a request with environment variable replacement handled securely in Electron.

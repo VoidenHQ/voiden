@@ -5,6 +5,7 @@ import { request as undiciRequest, WebSocket, fetch, FormData } from "undici";
 import { getSettings } from "../settings";
 import { replaceVariablesSecure } from "../env";
 import { getActiveProject } from "../state";
+import { requestCookieJar } from "../cookies";
 import fs from "fs/promises";
 import path from "path";
 import * as grpc from "@grpc/grpc-js";
@@ -647,6 +648,7 @@ export function registerRequestIpcHandler() {
       getDispatcher: (url: string, clientCertificate, options) => getDispatcher(settings, url, clientCertificate, options),
       resolveClientCertificate: clientCertificateFor,
       followRedirects,
+      cookieJar: await requestCookieJar(_event),
       isElectron: true,
     };
 

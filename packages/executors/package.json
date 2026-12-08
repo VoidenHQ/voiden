@@ -35,6 +35,7 @@
     "@grpc/grpc-js": "^1.10.0",
     "@modelcontextprotocol/sdk": "^1.32.1",
     "mime-types": "^2.1.35",
+    "tough-cookie": "^6.0.0",
     "ws": "^8.17.0",
     "yaml": "^2.4.2"
   },
