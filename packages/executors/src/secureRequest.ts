@@ -53,13 +53,19 @@ export interface SecureRequestAdapter {
   getDispatcher?(
     url: string,
     clientCertificate?: ClientCertificateConnectOptions,
-    options?: { disableTlsVerification?: boolean; singleConnection?: boolean },
+    options?: { disableTlsVerification?: boolean; singleConnection?: boolean; timeoutMs?: number },
   ): {
     dispatcher?: any
     proxyInfo?: any
     /** Real TLS details of the connection, read after the response arrives. */
     getTlsInfo?: () => any
+    /** Optional cleanup hook called after the request finishes. */
+    close?: () => Promise<void>
   }
+  /** Optional abort signal to cancel the request externally. */
+  signal?: AbortSignal
+  /** Optional per-request timeout in milliseconds (`0` disables the default timeout). */
+  timeoutMs?: number
   /**
    * Resolve the mTLS client certificate for a URL (see resolveClientCertificate).
    * `choice` is the request's `client_certificate` option: `auto`, `none` or a profile name.
@@ -253,10 +259,11 @@ export async function executeSecureRequest(
   }
 
   // ── 4. Replace variables in path params ──────────────────────────────────
+  // Validated like query params, so an undefined {{var}} stops the request
+  // instead of being sent URL-encoded as %7B%7Bvar%7D%7D.
   for (const p of requestState.pathParams ?? []) {
-    if (p.enabled !== false) {
-      url = url.replace(`{${p.key}}`, encodeURIComponent(await rv(p.value)))
-    }
+    const resolved = await resolveRequestField(p, rv)
+    if (resolved) url = url.replace(`{${p.key}}`, encodeURIComponent(resolved.value))
   }
 
   // ── 5. Replace variables in body text ────────────────────────────────────
@@ -503,23 +510,37 @@ export async function executeSecureRequest(
   let proxyInfo: any
   let clientCertificateProfile: string | undefined
   let getTlsInfo: (() => any) | undefined
+  let closeAdapterDispatcher: (() => Promise<void>) | undefined
+  const effectiveTimeoutMs =
+    typeof adapter.timeoutMs === 'number'
+      ? adapter.timeoutMs
+      : typeof requestState.metadata?.timeout === 'number'
+        ? requestState.metadata.timeout
+        : undefined
   if (adapter.getDispatcher) {
     const clientCertificate = adapter.resolveClientCertificate
       ? await adapter.resolveClientCertificate(url, requestState.metadata?.client_certificate)
       : null
     clientCertificateProfile = clientCertificate?.profile
-    // Unchanged for every request but NTLM: the adapter still gets just the TLS override.
-    const dispatcherOptions = singleConnection
-      ? { ...tlsOverride(requestState), singleConnection: true }
-      : tlsOverride(requestState)
-    const { dispatcher, proxyInfo: pi, getTlsInfo: gt } = adapter.getDispatcher(url, clientCertificate?.connect, dispatcherOptions)
+    // Only include defined override flags so callers and existing tests keep the
+    // exact `{ disableTlsVerification }` / `undefined` shape when no timeout/singleConnection is set.
+    const rawOptions: { disableTlsVerification?: boolean; singleConnection?: boolean; timeoutMs?: number } = {
+      ...(tlsOverride(requestState) ?? {}),
+      ...(singleConnection ? { singleConnection: true } : {}),
+      ...(effectiveTimeoutMs !== undefined ? { timeoutMs: effectiveTimeoutMs } : {}),
+    }
+    const dispatcherOptions = Object.keys(rawOptions).length > 0 ? rawOptions : undefined
+    const { dispatcher, proxyInfo: pi, getTlsInfo: gt, close } = adapter.getDispatcher(url, clientCertificate?.connect, dispatcherOptions)
     if (dispatcher) fetchOptions.dispatcher = dispatcher
     proxyInfo = pi
     getTlsInfo = gt
+    closeAdapterDispatcher = close
   }
   // No dispatcher from the caller (the headless runner): NTLM still needs its one connection.
   const ownDispatcher = singleConnection && !fetchOptions.dispatcher ? createSingleConnectionDispatcher() : undefined
   if (ownDispatcher) fetchOptions.dispatcher = ownDispatcher.dispatcher
+  const abortControl = createRequestAbortControl(adapter.signal, effectiveTimeoutMs)
+  if (abortControl.signal) fetchOptions.signal = abortControl.signal
 
   // ── 11. Add default HTTP headers ──────────────────────────────────────────
   addDefaultHttpHeaders(headers, url)
@@ -569,7 +590,9 @@ export async function executeSecureRequest(
           : await fetch(url, fetchOptions as RequestInit)
     buffer = response.body ? await response.arrayBuffer() : null
   } finally {
+    abortControl.cleanup()
     await ownDispatcher?.close().catch(() => {})
+    await closeAdapterDispatcher?.().catch(() => {})
   }
 
   // ── 13. Build request metadata for display ────────────────────────────────

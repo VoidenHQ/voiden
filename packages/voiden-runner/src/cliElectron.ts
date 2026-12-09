@@ -19,7 +19,8 @@ import type { CookieJarAdapter, SecureRequestAdapter } from '@voiden/executors'
 import type { RestApiRequestState } from '@voiden/sdk'
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
-import { applyProcessVarsToState } from './runtimeVars.js'
+import { applyProcessVarsToState, resolveProcessVarValue } from './runtimeVars.js'
+import { createCliDispatcher, ensureUndiciAgent, type CliNetworkOptions } from './dispatcher.js'
 
 /**
  * Resolves a binary/multipart file field's stored path the same way
@@ -68,7 +69,9 @@ async function sendSecure(
   _signalState?: { aborted?: boolean },
 ): Promise<any> {
   const env: Record<string, string> = (requestState as any).__cliEnv ?? {}
+  const runtimeVars: Record<string, any> = (requestState as any).__cliRuntimeVars ?? {}
   const projectRoot: string | undefined = (requestState as any).__cliProjectRoot
+  const network: CliNetworkOptions | undefined = (requestState as any).__cliNetwork
 
   const adapter: SecureRequestAdapter = {
     replaceVar: (text: string) => Promise.resolve(replaceEnvVars(text, env)),
@@ -129,9 +132,58 @@ async function sendSecure(
 
   } catch (error: any) {
     return {
-      statusText: error?.message || 'Request failed',
-      error:      error?.message || 'Request failed',
+      statusText: describeRequestError(error),
+      error:      describeRequestError(error),
     }
+  }
+}
+
+/**
+ * Create a headless HTTP sub-request executor for pre/post scripts (`voiden.sendRequest()`)
+ * running inside `@voiden/runner`, honoring CLI env vars, live/in-flight runtime variables,
+ * CLI/env proxy & TLS config, and `.voiden/certificates.yaml` mTLS profiles.
+ *
+ * @param env Merged CLI environment map.
+ * @param runtimeVars Shared runtime variable store for the current CLI run.
+ * @param projectRoot Project directory for resolving `.voiden/certificates.yaml` paths.
+ * @param network Optional CLI proxy/TLS/timeout configuration.
+ * @returns Function executing one script sub-request and returning a `ScriptResponse`.
+ * @example
+ * const send = createCliScriptSendRequest(env, runtimeVars, process.cwd(), { insecure: false })
+ * const res = await send('{{BASE_URL}}/health')
+ */
+export function createCliScriptSendRequest(
+  env: Record<string, string>,
+  runtimeVars: Record<string, any> = {},
+  projectRoot?: string,
+  network?: CliNetworkOptions,
+): (
+  input: string | ScriptSendRequestOptions,
+  variablesOverlay?: Record<string, any>,
+  signal?: AbortSignal,
+) => Promise<ScriptResponse> {
+  return async (input, variablesOverlay, signal) => {
+    await ensureUndiciAgent()
+
+    const mergedRuntimeVars = variablesOverlay ? { ...runtimeVars, ...variablesOverlay } : runtimeVars
+    const reqObj = typeof input === 'object' && input !== null ? input : undefined
+    const followRedirects = typeof reqObj?.followRedirects === 'boolean' ? reqObj.followRedirects : true
+    const defaultTimeoutMs = typeof network?.timeoutMs === 'number' ? network.timeoutMs : 300_000
+    const timeoutMs = typeof reqObj?.timeout === 'number'
+      ? (reqObj.timeout > 0 ? reqObj.timeout : 0)
+      : defaultTimeoutMs
+
+    const adapter = buildCliSecureAdapter({
+      env,
+      runtimeVars: mergedRuntimeVars,
+      projectRoot,
+      network,
+      followRedirects,
+      timeoutMs,
+      signal,
+    })
+
+    return executeScriptRequest(input, adapter)
   }
 }
 
@@ -144,8 +196,8 @@ export function createCliElectron(env: Record<string, string>, runtimeVars: Reco
     request: {
       /**
        * Drop-in replacement for window.electron.request.sendSecure.
-       * Injects __cliEnv/__cliProjectRoot so sendSecure can access them
-       * without changing the RestApiRequestState interface.
+       * Injects __cliEnv/__cliRuntimeVars/__cliProjectRoot/__cliNetwork so sendSecure
+       * can access them without changing the RestApiRequestState interface.
        */
       sendSecure: (requestState: RestApiRequestState, signalState?: any) =>
         sendSecure({

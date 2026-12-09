@@ -1,9 +1,9 @@
-import { ipcMain, BrowserWindow, protocol } from "electron";
+import { ipcMain, BrowserWindow, protocol, type IpcMainInvokeEvent } from "electron";
 import { Blob } from "node:buffer";
 import type { Agent, ProxyAgent } from "undici";
 import { request as undiciRequest, WebSocket, fetch, FormData } from "undici";
 import { getSettings } from "../settings";
-import { replaceVariablesSecure } from "../env";
+import { replaceVariablesSecure, substituteVariablesInText } from "../env";
 import { getActiveProject } from "../state";
 import { requestCookieJar } from "../cookies";
 import fs from "fs/promises";
@@ -12,7 +12,17 @@ import * as grpc from "@grpc/grpc-js";
 import * as protoLoader from "@grpc/proto-loader";
 import { createClient, Client } from "graphql-ws";
 import { isAbsolute } from "node:path";
-import { executeSecureRequest, resolveClientCertificate, tlsOverride, type SecureRequestAdapter, type ClientCertificateConnectOptions } from "@voiden/executors";
+import {
+  executeSecureRequest,
+  executeScriptRequest,
+  resolveClientCertificate,
+  tlsOverride,
+  type SecureRequestAdapter,
+  type ClientCertificateConnectOptions,
+  type ScriptSendRequestOptions,
+  type ScriptResponse,
+  describeRequestError,
+} from "@voiden/executors";
 import tls from "node:tls";
 import { getDispatcher } from "./dispatcher";
 import { getPluginExecutor } from "../pluginExecutors";
@@ -103,6 +113,8 @@ const gqlSubscriptionConfigs = new Map<string, { url: string; query: string; var
 // Periodic cleanup for inactive WebSocket connections
 const WS_INACTIVITY_TIMEOUT = 5 * 60 * 1000; // 5 minutes in milliseconds
 const CLEANUP_INTERVAL = 60 * 1000; // Check every minute
+/** When the cleanup first saw each gRPC connection, for ones that have no messages yet. */
+const grpcFirstSeen = new Map<string, number>();
 
 function startWebSocketCleanup() {
   setInterval(() => {
@@ -139,27 +151,36 @@ function startWebSocketCleanup() {
     }
 
     // Also cleanup gRPC connections
+    for (const id of grpcFirstSeen.keys()) {
+      if (!grpcRegistry.has(id)) grpcFirstSeen.delete(id); // closed elsewhere
+    }
     for (const [grpcId, g] of grpcRegistry.entries()) {
       const messages = grpcMessageStore.get(grpcId) || [];
+      // A connection with no messages yet is idle since it was first seen,
+      // not since the epoch — otherwise it is dropped on the first tick.
+      if (!grpcFirstSeen.has(grpcId)) grpcFirstSeen.set(grpcId, now);
       const lastMessageTime = messages.length > 0
         ? Math.max(...messages.map(msg => msg.timestamp))
-        : 0;
+        : grpcFirstSeen.get(grpcId)!;
 
       const inactiveTime = now - lastMessageTime;
       if (inactiveTime > WS_INACTIVITY_TIMEOUT) {
+        const notifyClosed = () => sendToWindow("grpc-stream-end", {
+          grpcId,
+          reason: 'Closed due to inactivity',
+        });
+        // Tell the UI for every call type, so a unary connection doesn't stay "Ready".
         if (g.call && typeof g.call.end === 'function') {
-          g.call.end(() => {
-            sendToWindow("grpc-stream-end", {
-              grpcId,
-              reason: 'Closed due to inactivity',
-            });
-          });
+          g.call.end(notifyClosed);
+        } else {
+          notifyClosed();
         }
 
         try {
-          g.client.close();
+          g.client?.close();
         } catch { }
         grpcRegistry.delete(grpcId);
+        grpcFirstSeen.delete(grpcId);
 
         setTimeout(() => {
           grpcMessageStore.delete(grpcId);
@@ -474,6 +495,149 @@ async function handleGrpcConnection(url: string, protocol: string, headers: Reco
   };
 }
 
+function createProjectFileReader(activeProject?: string): (filePath: string) => Promise<Buffer> {
+  return async (filePath: string) => {
+    // Determine whether the stored path is genuinely absolute.
+    // On Windows, /foo/bar is "root-relative" (path.isAbsolute returns true) but should be
+    // treated as project-relative — only a drive letter (C:/) or UNC (//server) is truly absolute.
+    // On Mac/Linux, path.isAbsolute('/foo') is true, but legacy .void files stored project-relative
+    // paths with a leading slash (e.g. "/subfolder/file.png" instead of "subfolder/file.png").
+    const isGenuinelyAbsolute = process.platform === 'win32'
+      ? /^([A-Za-z]:[/\\]|[/\\]{2})/.test(filePath)
+      : path.isAbsolute(filePath);
+
+    if (activeProject && !isGenuinelyAbsolute) {
+      // Clearly relative — resolve against the project directory.
+      return fs.readFile(path.join(activeProject, filePath));
+    }
+
+    // Absolute path: use as-is. But fall back to project-relative on ENOENT so that
+    // legacy .void files with a spurious leading "/" still work on all platforms.
+    try {
+      return await fs.readFile(filePath);
+    } catch (err: any) {
+      if (err?.code === 'ENOENT' && activeProject) {
+        return fs.readFile(path.join(activeProject, filePath));
+      }
+      throw err;
+    }
+  };
+}
+
+function createElectronSecureAdapter(params: {
+  activeProject?: string;
+  requestFilePath?: string;
+  event?: IpcMainInvokeEvent;
+  settings: any;
+  followRedirects: boolean;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  variablesOverlay?: Record<string, any>;
+}): {
+  adapter: SecureRequestAdapter;
+  resolveClientCertificateForUrl: (url: string, choice?: string) => ReturnType<typeof resolveClientCertificate>;
+} {
+  const {
+    activeProject,
+    requestFilePath,
+    event,
+    settings,
+    followRedirects,
+    timeoutMs,
+    signal,
+    variablesOverlay,
+  } = params;
+
+  const replaceVar = activeProject
+    ? (text: string) =>
+        replaceVariablesSecure(text, activeProject, requestFilePath, event, variablesOverlay)
+    : (text: string) =>
+        Promise.resolve(
+          variablesOverlay
+            ? substituteVariablesInText(text, { processVars: variablesOverlay })
+            : text,
+        );
+
+  // mTLS: pick a profile from .voiden/certificates.yaml. Key material stays in this process.
+  const resolveClientCertificateForUrl = (url: string, choice?: string) =>
+    resolveClientCertificate({ url, choice, projectRoot: activeProject || undefined, replaceVar });
+
+  const adapter: SecureRequestAdapter = {
+    replaceVar,
+    readFile: createProjectFileReader(activeProject),
+    getDispatcher: (url: string, clientCertificate, options) =>
+      getDispatcher(settings, url, clientCertificate, options),
+    resolveClientCertificate: resolveClientCertificateForUrl,
+    followRedirects,
+    timeoutMs,
+    signal,
+    isElectron: true,
+  };
+
+  return { adapter, resolveClientCertificateForUrl };
+}
+
+/** Parameters accepted by {@link sendScriptRequestFromMain}. */
+export interface ScriptMainRequestParams {
+  /** Target URL string or request options from `voiden.sendRequest()`. */
+  request: string | ScriptSendRequestOptions;
+  /** Electron IPC event from the initiating renderer (scopes project and active environment). */
+  event?: IpcMainInvokeEvent;
+  /** Optional explicit project root (falls back to `getActiveProject(event)`). */
+  projectPath?: string;
+  /** Optional `.void` file path (for folder-level `.env` resolution). */
+  requestFilePath?: string;
+  /** Optional in-flight runtime variables set earlier in the same script (`voiden.variables.set()`). */
+  variablesOverlay?: Record<string, any>;
+  /** Optional abort signal to cancel the sub-request. */
+  signal?: AbortSignal;
+}
+
+/**
+ * Execute an HTTP/HTTPS sub-request in the Electron main process on behalf of a script
+ * (for example `voiden.sendRequest()` via the scripting plugin host), honoring active
+ * environment, folder `.env`, runtime/in-flight variables, proxy settings, TLS verification,
+ * client certificates, and configured request timeouts.
+ *
+ * @param params Request options and Electron execution context.
+ * @returns Normalized `ScriptResponse` matching `voiden.response` plus `ok`.
+ * @example
+ * const res = await sendScriptRequestFromMain({
+ *   request: { url: '{{BASE_URL}}/auth/token', method: 'POST' },
+ *   event,
+ * });
+ */
+export async function sendScriptRequestFromMain(
+  params: ScriptMainRequestParams,
+): Promise<ScriptResponse> {
+  const settings = getSettings();
+  const activeProject = params.projectPath ?? await getActiveProject(params.event);
+
+  const reqObj = typeof params.request === 'object' && params.request !== null ? params.request : undefined;
+  const followRedirects = typeof reqObj?.followRedirects === 'boolean'
+    ? reqObj.followRedirects
+    : settings?.requests?.follow_redirects ?? true;
+
+  const settingsTimeoutSec = settings?.requests?.timeout ?? 300;
+  const defaultTimeoutMs = settingsTimeoutSec > 0 ? settingsTimeoutSec * 1000 : 0;
+  const timeoutMs = typeof reqObj?.timeout === 'number'
+    ? (reqObj.timeout > 0 ? reqObj.timeout : 0)
+    : defaultTimeoutMs;
+
+  const { adapter } = createElectronSecureAdapter({
+    activeProject: activeProject || undefined,
+    requestFilePath: params.requestFilePath,
+    event: params.event,
+    settings,
+    followRedirects,
+    timeoutMs,
+    signal: params.signal,
+    variablesOverlay: params.variablesOverlay,
+  });
+
+  return executeScriptRequest(params.request, adapter, params.requestFilePath);
+}
+
 export function registerRequestIpcHandler() {
   startWebSocketCleanup();
   ipcMain.handle("send-request", async (_event, { urlForRequest, fetchOptions, signalState }) => {
@@ -607,46 +771,11 @@ export function registerRequestIpcHandler() {
       ? requestState.metadata.follow_redirects
       : settings?.requests?.follow_redirects ?? true;
 
-    const replaceVar = activeProject
-      ? (text: string) => replaceVariablesSecure(text, activeProject, requestState.metadata?.requestFilePath, _event)
-      : (text: string) => Promise.resolve(text);
-
-    // mTLS: pick a profile from .voiden/certificates.yaml. Key material stays in this process.
-    const clientCertificateFor = (url: string, choice?: string) =>
-      resolveClientCertificate({ url, choice, projectRoot: activeProject || undefined, replaceVar });
-
-    const adapter: SecureRequestAdapter = {
-      replaceVar,
-
-      readFile: async (filePath: string) => {
-        // Determine whether the stored path is genuinely absolute.
-        // On Windows, /foo/bar is "root-relative" (path.isAbsolute returns true) but should be
-        // treated as project-relative — only a drive letter (C:/) or UNC (//server) is truly absolute.
-        // On Mac/Linux, path.isAbsolute('/foo') is true, but legacy .void files stored project-relative
-        // paths with a leading slash (e.g. "/subfolder/file.png" instead of "subfolder/file.png").
-        const isGenuinelyAbsolute = process.platform === 'win32'
-          ? /^([A-Za-z]:[/\\]|[/\\]{2})/.test(filePath)
-          : path.isAbsolute(filePath);
-
-        if (activeProject && !isGenuinelyAbsolute) {
-          // Clearly relative — resolve against the project directory.
-          return fs.readFile(path.join(activeProject, filePath));
-        }
-
-        // Absolute path: use as-is. But fall back to project-relative on ENOENT so that
-        // legacy .void files with a spurious leading "/" still work on all platforms.
-        try {
-          return await fs.readFile(filePath);
-        } catch (err: any) {
-          if (err?.code === 'ENOENT' && activeProject) {
-            return fs.readFile(path.join(activeProject, filePath));
-          }
-          throw err;
-        }
-      },
-
-      getDispatcher: (url: string, clientCertificate, options) => getDispatcher(settings, url, clientCertificate, options),
-      resolveClientCertificate: clientCertificateFor,
+    const { adapter, resolveClientCertificateForUrl: clientCertificateFor } = createElectronSecureAdapter({
+      activeProject: activeProject || undefined,
+      requestFilePath: requestState.metadata?.requestFilePath,
+      event: _event,
+      settings,
       followRedirects,
       cookieJar: await requestCookieJar(_event),
       isElectron: true,
@@ -743,9 +872,7 @@ export function registerRequestIpcHandler() {
       // Node's fetch() wraps TLS/connection failures in a generic TypeError("fetch failed")
       // and puts the actual reason (e.g. "self-signed certificate", ERR_TLS_CERT_ALTNAME_INVALID)
       // on error.cause — surface it, or users just see "fetch failed" with no clue it's a cert issue.
-      const errorMessage = error?.cause?.message
-        ? `${error.message}: ${error.cause.message}`
-        : (error?.message || "Request failed");
+      const errorMessage = describeRequestError(error);
       const protocolType: string = requestState.protocolType || "";
 
       if (protocolType.toLowerCase() === "graphql") {

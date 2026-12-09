@@ -6,6 +6,7 @@ export type { McpOperation, McpRequest, McpOperationResult } from './mcp.js'
 export { executeMcpOperation } from './mcp.js'
 
 export type { SecureRequestAdapter, SecureHandoffResult, SecureHttpResult, SecureRequestResult } from './secureRequest.js'
+export { describeRequestError } from './requestError.js'
 export { executeSecureRequest, tlsOverride, hasHttpHeader, deleteHttpHeader, addDefaultHttpHeaders, getFileMimeType } from './secureRequest.js'
 
 export {
@@ -81,3 +82,18 @@ export {
 } from './mcpInstall.js'
 
 export { MCP_SKILL_MARKDOWN } from './skillContent.js'
+
+export type {
+  ScriptKeyValueItem,
+  ScriptHeadersInput,
+  ScriptSendRequestOptions,
+  ScriptResponseCookie,
+  ScriptResponse,
+} from './scriptRequest.js'
+export {
+  normalizeScriptKeyValueList,
+  parseSetCookieHeaders,
+  normalizeScriptRequest,
+  toScriptResponse,
+  executeScriptRequest,
+} from './scriptRequest.js'
