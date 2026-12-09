@@ -429,6 +429,44 @@ const config: ForgeConfig = {
         console.warn("plugins/ not found — no plugin bundles will be included (run cleanup.sh first)");
       }
 
+      // Headless plugin runners for the `voiden run`/`mcp-stdio` CLI (#672).
+      // The app's own plugin bundles above are renderer builds the CLI can't
+      // load; without these, the CLI only had whatever the user happened to
+      // download into ~/.voiden/extensions. Built by scripts/build-runners.mjs
+      // into packages/voiden-runner/bundled-runners/, staged here (minus any
+      // plugin excluded for this app version) and shipped as an extraResource.
+      const stagingRunnersDir = path.join(__dirname, "bundled-runners");
+      fs.rmSync(stagingRunnersDir, { recursive: true, force: true });
+      fs.mkdirSync(stagingRunnersDir, { recursive: true });
+      // Runner bundles are CJS; keep Node from treating them as ESM.
+      fs.writeFileSync(path.join(stagingRunnersDir, "package.json"), JSON.stringify({ type: "commonjs" }, null, 2) + "\n");
+      if (fs.existsSync(pluginsDir)) {
+        try {
+          execSync("node scripts/build-runners.mjs", { cwd: path.join(__dirname, "../.."), stdio: "inherit" });
+        } catch {
+          console.warn("build-runners.mjs failed — staging whatever runners already exist");
+        }
+      }
+      const runnersSrcDir = path.join(__dirname, "../../packages/voiden-runner/bundled-runners");
+      const stagedRunnerVersions: Record<string, string> = {};
+      if (fs.existsSync(runnersSrcDir)) {
+        let runnerVersions: Record<string, string> = {};
+        try {
+          runnerVersions = JSON.parse(fs.readFileSync(path.join(runnersSrcDir, "versions.json"), "utf-8"));
+        } catch { /* no versions.json — stage without versions */ }
+        for (const f of fs.readdirSync(runnersSrcDir)) {
+          if (!f.endsWith("-runner.js")) continue;
+          const id = f.slice(0, -"-runner.js".length);
+          if (excludedIds.has(id)) continue;
+          fs.copyFileSync(path.join(runnersSrcDir, f), path.join(stagingRunnersDir, f));
+          if (runnerVersions[id]) stagedRunnerVersions[id] = runnerVersions[id];
+          console.log(`Staged runner: ${f}`);
+        }
+      } else {
+        console.warn("No bundled-runners found — the voiden CLI will download runners on demand");
+      }
+      fs.writeFileSync(path.join(stagingRunnersDir, "versions.json"), JSON.stringify(stagedRunnerVersions, null, 2) + "\n");
+
       // Snapshot the registry so the packaged app has a reliable offline fallback.
       // The live GitHub fetch at startup will overwrite this in memory — the snapshot
       // is only used when the network is unavailable on first open.
@@ -552,7 +590,7 @@ const config: ForgeConfig = {
     },
   },
   packagerConfig: {
-    extraResource: ["src/sample-project", "src/playground-project", "splash.html", "logo-dark.png", "background.png", "default.settings.json", "public/fonts", "themes", "bin", "src/images/icon.png", "skills", "bundled-plugins", "bundled-main-plugins", "src/extensions.json"],
+    extraResource: ["src/sample-project", "src/playground-project", "splash.html", "logo-dark.png", "background.png", "default.settings.json", "public/fonts", "themes", "bin", "src/images/icon.png", "skills", "bundled-plugins", "bundled-main-plugins", "bundled-runners", "src/extensions.json"],
     extendInfo: "./info.plist",
     asar: {
       // Required for node-pty: ensures both `pty.node` and `spawn-helper` are unpacked for Unix platforms

@@ -51,7 +51,7 @@
  *                          servers for two different purposes.
  */
 
-import { resolve } from 'node:path'
+import { resolve, join } from 'node:path'
 import { program } from 'commander'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
@@ -65,6 +65,8 @@ import {
 import {
   registerFixedTools,
   registerPluginManagementTools,
+  autoInstallMissingRunners,
+  setBundledRunnersDirs,
   runVoidFile,
   resolveFiles,
   loadEnabledPlugins,
@@ -74,6 +76,19 @@ import {
   type RunResult,
   type SelectedEnv,
 } from '@voiden/runner'
+
+// Where the packaged app keeps its plugin runners (forge.config.ts stages
+// them as the `bundled-runners` extraResource). This file runs from
+// resources/app.asar/.vite/build/, and process.resourcesPath isn't reliably
+// set under ELECTRON_RUN_AS_NODE, so derive it from __dirname as well. The
+// last candidate is the dev staging dir (apps/electron/bundled-runners).
+setBundledRunnersDirs(
+  [
+    (process as any).resourcesPath ? join((process as any).resourcesPath, 'bundled-runners') : '',
+    join(__dirname, '..', '..', '..', 'bundled-runners'),
+    join(__dirname, '..', '..', 'bundled-runners'),
+  ].filter(Boolean),
+)
 
 function resolveMcpTargets(opts: { claude?: boolean; codex?: boolean }): { claude: boolean; codex: boolean } {
   if (!opts.claude && !opts.codex) return { claude: true, codex: true }
@@ -210,19 +225,27 @@ program
 program
   .command('mcp-stdio [path]', { hidden: true })
   .action(async (path: string | undefined) => {
+    // stdout is the JSON-RPC channel: anything else written there breaks
+    // strict MCP clients (#672). The SDK transport writes via
+    // process.stdout.write directly, so rerouting console output — ours and
+    // any plugin runner's — to stderr is safe.
+    console.log = console.error
+    console.info = console.error
+    console.debug = console.error
+
     const projectRoot = resolve(path ?? process.env.VOIDEN_PROJECT_ROOT ?? '.')
     const activePlugins = await loadEnabledPlugins()
     const runtimeVars: Record<string, any> = {}
     const selectedEnv: SelectedEnv = { vars: {} }
     const server = new McpServer({ name: 'voiden', version: '0.1.0' })
     registerFixedTools(server, projectRoot, runtimeVars, activePlugins, selectedEnv)
-    // This CLI is baked into the packaged app with no bundled-runners
-    // fallback of its own (see this file's header comment) — unlike the
-    // standalone voiden-runner CLI, a plugin missing from ~/.voiden/extensions
-    // has no other way to become available here. Give the agent a way to fix
-    // that itself instead of failing on a missing builder every time.
+    // Runners ship in the app's resources/bundled-runners (see forge.config.ts),
+    // so core plugins work out of the box. Anything still missing (a plugin
+    // that isn't bundled) is downloaded in the background below, and the
+    // agent can also install/update plugins itself via these tools.
     registerPluginManagementTools(server, activePlugins)
     await server.connect(new StdioServerTransport())
+    void autoInstallMissingRunners(activePlugins)
   })
 
 program.parseAsync(process.argv)
