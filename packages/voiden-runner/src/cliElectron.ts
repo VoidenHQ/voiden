@@ -111,8 +111,9 @@ function buildCliSecureAdapter(params: {
   followRedirects?: boolean
   timeoutMs?: number
   signal?: AbortSignal
+  cookieJar?: CookieJarAdapter
 }): SecureRequestAdapter {
-  const { env, runtimeVars, projectRoot, network, followRedirects, timeoutMs, signal } = params
+  const { env, runtimeVars, projectRoot, network, followRedirects, timeoutMs, signal, cookieJar } = params
   const replaceVar = (text: string) => Promise.resolve(replaceCliVariables(text, env, runtimeVars))
 
   return {
@@ -125,6 +126,7 @@ function buildCliSecureAdapter(params: {
     followRedirects,
     timeoutMs,
     signal,
+    cookieJar,
     isElectron: false, // CLI: connect inline and return a report in the body
   }
 }
@@ -152,8 +154,8 @@ async function sendSecure(
     projectRoot,
     network,
     followRedirects,
+    cookieJar: (requestState as any).__cliCookies,
   })
-  adapter.cookieJar = (requestState as any).__cliCookies
 
   try {
     const result = await executeSecureRequest(requestState, adapter)
@@ -222,6 +224,7 @@ async function sendSecure(
  * @param runtimeVars Shared runtime variable store for the current CLI run.
  * @param projectRoot Project directory for resolving `.voiden/certificates.yaml` paths.
  * @param network Optional CLI proxy/TLS/timeout configuration.
+ * @param cookieJar Cookies to send and store for the sub-requests; omit to send and store none.
  * @returns Function executing one script sub-request and returning a `ScriptResponse`.
  * @example
  * const send = createCliScriptSendRequest(env, runtimeVars, process.cwd(), { insecure: false })
@@ -232,6 +235,7 @@ export function createCliScriptSendRequest(
   runtimeVars: Record<string, any> = {},
   projectRoot?: string,
   network?: CliNetworkOptions,
+  cookieJar?: CookieJarAdapter,
 ): (
   input: string | ScriptSendRequestOptions,
   variablesOverlay?: Record<string, any>,
@@ -256,6 +260,7 @@ export function createCliScriptSendRequest(
       followRedirects,
       timeoutMs,
       signal,
+      cookieJar,
     })
 
     return executeScriptRequest(input, adapter)

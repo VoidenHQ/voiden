@@ -424,7 +424,6 @@ export async function runVoidFile(
   // stored path (which can use the app's own legacy leading-slash
   // project-relative convention) resolves the same way the app itself does.
   const cookieJar = options.cookieJar === false ? undefined : options.cookieJar ?? memoryJarFor(runtimeVars)
-  const cliSendRequest = createCliScriptSendRequest(env, runtimeVars, options.projectRoot, options.network)
 
   const results: SectionResult[] = []
 
@@ -445,9 +444,11 @@ export async function runVoidFile(
     //    can access them via editor.__cliEnv, editor.__cliVars, and editor.__cliSendRequest.
     ;(editor as any).__cliEnv         = env
     ;(editor as any).__cliVars        = runtimeVars   // shared reference — mutations propagate
-    ;(editor as any).__cliSendRequest = cliSendRequest
     ;(editor as any).__cliCookies     = cookieJar     // → voiden.cookies in scripts
     const requestJar = cookieJarTurnedOff(normalizedBlocks) ? undefined : cookieJar
+    // Script sub-requests share the section's jar, so a login made with voiden.sendRequest()
+    // reaches the request itself, and `cookie_jar: false` turns both off.
+    ;(editor as any).__cliSendRequest = createCliScriptSendRequest(env, runtimeVars, options.projectRoot, options.network, requestJar)
     const ipcAdapter = createCliElectron(env, runtimeVars, options.projectRoot, options.network, requestJar, tableRows(normalizedBlocks, 'cookies-table'))
 
     // Extract raw request info before executing — used to populate failure

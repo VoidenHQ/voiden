@@ -595,6 +595,12 @@ export interface ScriptMainRequestParams {
   variablesOverlay?: Record<string, any>;
   /** Optional abort signal to cancel the sub-request. */
   signal?: AbortSignal;
+  /**
+   * Whether the sub-request uses the project's cookie jar: sends its stored cookies and saves the
+   * `Set-Cookie` of the responses. On by default (when the jar is on for the project); pass `false`
+   * when the calling request has `cookie_jar: false`.
+   */
+  cookieJar?: boolean;
 }
 
 /**
@@ -637,6 +643,7 @@ export async function sendScriptRequestFromMain(
     timeoutMs,
     signal: params.signal,
     variablesOverlay: params.variablesOverlay,
+    cookieJar: params.cookieJar === false || !params.event ? undefined : await requestCookieJar(params.event),
   });
 
   return executeScriptRequest(params.request, adapter, params.requestFilePath);
