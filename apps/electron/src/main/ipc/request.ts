@@ -533,6 +533,8 @@ function createElectronSecureAdapter(params: {
   timeoutMs?: number;
   signal?: AbortSignal;
   variablesOverlay?: Record<string, any>;
+  /** The project's cookie jar; omit to send and store no cookies. */
+  cookieJar?: SecureRequestAdapter['cookieJar'];
 }): {
   adapter: SecureRequestAdapter;
   resolveClientCertificateForUrl: (url: string, choice?: string) => ReturnType<typeof resolveClientCertificate>;
@@ -546,6 +548,7 @@ function createElectronSecureAdapter(params: {
     timeoutMs,
     signal,
     variablesOverlay,
+    cookieJar,
   } = params;
 
   const replaceVar = activeProject
@@ -571,6 +574,7 @@ function createElectronSecureAdapter(params: {
     followRedirects,
     timeoutMs,
     signal,
+    cookieJar,
     isElectron: true,
   };
 
@@ -778,8 +782,7 @@ export function registerRequestIpcHandler() {
       settings,
       followRedirects,
       cookieJar: await requestCookieJar(_event),
-      isElectron: true,
-    };
+    });
 
     try {
       const result = await executeSecureRequest(requestState, adapter);

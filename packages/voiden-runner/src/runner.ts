@@ -29,7 +29,8 @@ import {
 } from '@voiden/executors'
 import type { PipelineResponse, LinkedBlockResolver } from '@voiden/executors'
 import { MemoryJar, type FileJar } from '@voiden/executors'
-import { createCliElectron, type CookieRow } from './cliElectron.js'
+import { createCliElectron, createCliScriptSendRequest, type CookieRow } from './cliElectron.js'
+import type { CliNetworkOptions } from './dispatcher.js'
 import { loadEnabledPlugins } from './plugins/loader.js'
 import { getInstalledPluginInfo } from './plugins/versionInfo.js'
 import { normalizeBlocks } from './blockSchemaRegistry.js'
@@ -304,6 +305,8 @@ export interface RunOptions {
    * already resolved for this same command.
    */
   projectRoot?: string
+  /** Optional CLI proxy, TLS verification, and timeout configuration. */
+  network?: CliNetworkOptions
   /**
    * Cookies to send and store. Omit for a jar in memory that lives as long as `runtimeVars`
    * does; pass false to send and store none.
@@ -421,6 +424,7 @@ export async function runVoidFile(
   // stored path (which can use the app's own legacy leading-slash
   // project-relative convention) resolves the same way the app itself does.
   const cookieJar = options.cookieJar === false ? undefined : options.cookieJar ?? memoryJarFor(runtimeVars)
+  const cliSendRequest = createCliScriptSendRequest(env, runtimeVars, options.projectRoot, options.network)
 
   const results: SectionResult[] = []
 
@@ -437,14 +441,14 @@ export async function runVoidFile(
     const doc    = blocksToDoc(normalizedBlocks)
     const editor = { getJSON: () => doc }
 
-    // 3. Inject CLI env + runtime vars so scripting hooks can access them via
-    //    editor.__cliEnv  (→ voiden.env.get)
-    //    editor.__cliVars (→ voiden.variables.get/set — mutating this mutates runtimeVars)
-    ;(editor as any).__cliEnv  = env
-    ;(editor as any).__cliVars = runtimeVars   // shared reference — mutations propagate
-    ;(editor as any).__cliCookies = cookieJar  // → voiden.cookies in scripts
+    // 3. Inject CLI env + runtime vars + script sub-request helper so scripting hooks
+    //    can access them via editor.__cliEnv, editor.__cliVars, and editor.__cliSendRequest.
+    ;(editor as any).__cliEnv         = env
+    ;(editor as any).__cliVars        = runtimeVars   // shared reference — mutations propagate
+    ;(editor as any).__cliSendRequest = cliSendRequest
+    ;(editor as any).__cliCookies     = cookieJar     // → voiden.cookies in scripts
     const requestJar = cookieJarTurnedOff(normalizedBlocks) ? undefined : cookieJar
-    const ipcAdapter = createCliElectron(env, runtimeVars, options.projectRoot, requestJar, tableRows(normalizedBlocks, 'cookies-table'))
+    const ipcAdapter = createCliElectron(env, runtimeVars, options.projectRoot, options.network, requestJar, tableRows(normalizedBlocks, 'cookies-table'))
 
     // Extract raw request info before executing — used to populate failure
     // results when the pipeline catches the error internally (e.g. unresolved

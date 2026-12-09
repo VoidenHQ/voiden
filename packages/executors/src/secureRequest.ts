@@ -214,6 +214,50 @@ function tolerant(jar: CookieJarAdapter): CookieJarAdapter {
   }
 }
 
+function createRequestAbortControl(
+  externalSignal?: AbortSignal,
+  timeoutMs?: number,
+): { signal?: AbortSignal; cleanup: () => void } {
+  const hasTimeout = typeof timeoutMs === 'number' && timeoutMs > 0
+  if (!externalSignal && !hasTimeout) {
+    return { signal: undefined, cleanup: () => {} }
+  }
+  if (externalSignal && !hasTimeout) {
+    return { signal: externalSignal, cleanup: () => {} }
+  }
+
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  const onExternalAbort = () => {
+    controller.abort((externalSignal as any)?.reason ?? new Error('Request aborted'))
+  }
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      onExternalAbort()
+      return { signal: controller.signal, cleanup: () => {} }
+    }
+    externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+  }
+
+  if (hasTimeout) {
+    timer = setTimeout(() => {
+      const timeoutErr = new Error(`Request timed out after ${timeoutMs}ms`)
+      timeoutErr.name = 'TimeoutError'
+      controller.abort(timeoutErr)
+    }, timeoutMs)
+  }
+
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      if (timer !== undefined) clearTimeout(timer)
+      if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort)
+    },
+  }
+}
+
 // ─── Main executor ────────────────────────────────────────────────────────────
 
 export async function executeSecureRequest(

@@ -14,8 +14,17 @@
  * runtime.*           → stubs for UI-only hooks (preSend vars, linked blocks, etc.)
  */
 
-import { replaceEnvVars, executeSecureRequest } from '@voiden/executors'
-import type { CookieJarAdapter, SecureRequestAdapter } from '@voiden/executors'
+import {
+  replaceEnvVars,
+  executeSecureRequest,
+  executeScriptRequest,
+  resolveClientCertificate,
+  type CookieJarAdapter,
+  type SecureRequestAdapter,
+  type ScriptSendRequestOptions,
+  type ScriptResponse,
+  describeRequestError,
+} from '@voiden/executors'
 import type { RestApiRequestState } from '@voiden/sdk'
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
@@ -62,6 +71,64 @@ export interface CookieRow {
   omitIfUnresolved: boolean
 }
 
+/**
+ * Resolve both `{{process.VAR}}` (from runtime variables + in-flight script overlay)
+ * and plain `{{ENV_VAR}}` placeholders in a single pass.
+ *
+ * @param text Input template string.
+ * @param env Active CLI environment variables.
+ * @param runtimeVars Merged runtime process variables.
+ * @returns Substituted string (leaving unresolved `{{...}}` intact for validation).
+ * @example
+ * replaceCliVariables('Bearer {{process.token}} @ {{HOST}}', { HOST: 'api.local' }, { token: 'abc' })
+ */
+export function replaceCliVariables(
+  text: string,
+  env: Record<string, string>,
+  runtimeVars: Record<string, any> = {},
+): string {
+  return text.replace(/\{\{([^}]+)\}\}/g, (match, rawKey) => {
+    const key = rawKey.trim()
+    if (key.startsWith('$faker.')) return match
+
+    if (key.startsWith('process.')) {
+      const value = resolveProcessVarValue(runtimeVars, key.slice('process.'.length))
+      if (value !== undefined && value !== null) {
+        return typeof value === 'object' ? JSON.stringify(value) : String(value)
+      }
+      return match
+    }
+
+    return Object.prototype.hasOwnProperty.call(env, key) ? env[key] : match
+  })
+}
+
+function buildCliSecureAdapter(params: {
+  env: Record<string, string>
+  runtimeVars: Record<string, any>
+  projectRoot?: string
+  network?: CliNetworkOptions
+  followRedirects?: boolean
+  timeoutMs?: number
+  signal?: AbortSignal
+}): SecureRequestAdapter {
+  const { env, runtimeVars, projectRoot, network, followRedirects, timeoutMs, signal } = params
+  const replaceVar = (text: string) => Promise.resolve(replaceCliVariables(text, env, runtimeVars))
+
+  return {
+    replaceVar,
+    readFile: (filePath: string) => readProjectFile(filePath, projectRoot),
+    getDispatcher: (url, clientCertificate, options) =>
+      createCliDispatcher(url, network, env, clientCertificate, options),
+    resolveClientCertificate: (url, choice) =>
+      resolveClientCertificate({ url, choice, projectRoot, replaceVar }),
+    followRedirects,
+    timeoutMs,
+    signal,
+    isElectron: false, // CLI: connect inline and return a report in the body
+  }
+}
+
 // ─── Core sendSecure — delegates to the shared executor ───────────────────────
 
 async function sendSecure(
@@ -73,12 +140,20 @@ async function sendSecure(
   const projectRoot: string | undefined = (requestState as any).__cliProjectRoot
   const network: CliNetworkOptions | undefined = (requestState as any).__cliNetwork
 
-  const adapter: SecureRequestAdapter = {
-    replaceVar: (text: string) => Promise.resolve(replaceEnvVars(text, env)),
-    readFile: (filePath: string) => readProjectFile(filePath, projectRoot),
-    cookieJar: (requestState as any).__cliCookies,
-    isElectron: false, // CLI: connect inline and return a report in the body
-  }
+  await ensureUndiciAgent()
+
+  const followRedirects = typeof requestState.metadata?.follow_redirects === 'boolean'
+    ? requestState.metadata.follow_redirects
+    : true
+
+  const adapter = buildCliSecureAdapter({
+    env,
+    runtimeVars,
+    projectRoot,
+    network,
+    followRedirects,
+  })
+  adapter.cookieJar = (requestState as any).__cliCookies
 
   try {
     const result = await executeSecureRequest(requestState, adapter)
@@ -189,7 +264,27 @@ export function createCliScriptSendRequest(
 
 // ─── Public factory ───────────────────────────────────────────────────────────
 
-export function createCliElectron(env: Record<string, string>, runtimeVars: Record<string, any> = {}, projectRoot?: string, cookieJar?: CookieJarAdapter, cookies: CookieRow[] = []) {
+/**
+ * Create the CLI adapter matching `window.electron`'s request/env/runtime contract.
+ *
+ * @param env Merged CLI environment variables.
+ * @param runtimeVars Shared in-memory runtime variables map (`{{process.xxx}}`).
+ * @param projectRoot Optional project directory for resolving relative files and `.voiden/certificates.yaml`.
+ * @param network Optional CLI proxy, TLS, and timeout configuration.
+ * @param cookieJar Cookies to send and store; omit to send and store none.
+ * @param cookies Enabled rows of the section's cookies table.
+ * @returns CLI Electron-compatible adapter instance.
+ * @example
+ * const cliElectron = createCliElectron(env, runtimeVars, process.cwd(), { proxy: 'http://localhost:8080' })
+ */
+export function createCliElectron(
+  env: Record<string, string>,
+  runtimeVars: Record<string, any> = {},
+  projectRoot?: string,
+  network?: CliNetworkOptions,
+  cookieJar?: CookieJarAdapter,
+  cookies: CookieRow[] = [],
+) {
   return {
     isApp: false,
 
@@ -205,9 +300,11 @@ export function createCliElectron(env: Record<string, string>, runtimeVars: Reco
           // The cookies table is read by the runner, for every protocol. {{process.xxx}} is filled
           // in here because preSendProcess has already run; the executor does the env variables.
           cookies: (applyProcessVarsToState({ headers: cookies } as any, runtimeVars) as any).headers,
-          __cliEnv: env,
-          __cliProjectRoot: projectRoot,
           __cliCookies: cookieJar,
+          __cliEnv: env,
+          __cliRuntimeVars: runtimeVars,
+          __cliProjectRoot: projectRoot,
+          __cliNetwork: network,
         } as any, signalState),
     },
 
