@@ -5,6 +5,7 @@ import { request as undiciRequest, WebSocket, fetch, FormData } from "undici";
 import { getSettings } from "../settings";
 import { replaceVariablesSecure, substituteVariablesInText } from "../env";
 import { getActiveProject } from "../state";
+import { requestCookieJar } from "../cookies";
 import fs from "fs/promises";
 import path from "path";
 import * as grpc from "@grpc/grpc-js";
@@ -532,6 +533,8 @@ function createElectronSecureAdapter(params: {
   timeoutMs?: number;
   signal?: AbortSignal;
   variablesOverlay?: Record<string, any>;
+  /** The project's cookie jar; omit to send and store no cookies. */
+  cookieJar?: SecureRequestAdapter['cookieJar'];
 }): {
   adapter: SecureRequestAdapter;
   resolveClientCertificateForUrl: (url: string, choice?: string) => ReturnType<typeof resolveClientCertificate>;
@@ -545,6 +548,7 @@ function createElectronSecureAdapter(params: {
     timeoutMs,
     signal,
     variablesOverlay,
+    cookieJar,
   } = params;
 
   const replaceVar = activeProject
@@ -570,6 +574,7 @@ function createElectronSecureAdapter(params: {
     followRedirects,
     timeoutMs,
     signal,
+    cookieJar,
     isElectron: true,
   };
 
@@ -590,6 +595,12 @@ export interface ScriptMainRequestParams {
   variablesOverlay?: Record<string, any>;
   /** Optional abort signal to cancel the sub-request. */
   signal?: AbortSignal;
+  /**
+   * Whether the sub-request uses the project's cookie jar: sends its stored cookies and saves the
+   * `Set-Cookie` of the responses. On by default (when the jar is on for the project); pass `false`
+   * when the calling request has `cookie_jar: false`.
+   */
+  cookieJar?: boolean;
 }
 
 /**
@@ -632,6 +643,7 @@ export async function sendScriptRequestFromMain(
     timeoutMs,
     signal: params.signal,
     variablesOverlay: params.variablesOverlay,
+    cookieJar: params.cookieJar === false || !params.event ? undefined : await requestCookieJar(params.event),
   });
 
   return executeScriptRequest(params.request, adapter, params.requestFilePath);
@@ -776,6 +788,7 @@ export function registerRequestIpcHandler() {
       event: _event,
       settings,
       followRedirects,
+      cookieJar: await requestCookieJar(_event),
     });
 
     try {

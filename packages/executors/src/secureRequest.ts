@@ -17,6 +17,8 @@ import { executeWebSocket } from './websocket.js'
 import { executeGrpc } from './grpc.js'
 import { executeMcpOperation } from './mcp.js'
 import type { ClientCertificateConnectOptions, ResolvedClientCertificate } from './clientCertificates.js'
+import { createCookieFetch, mergeCookieHeader } from './cookies/fetch.js'
+import type { CookieJarAdapter } from './cookies/jar.js'
 import { createSingleConnectionDispatcher, fetchWithDigest, fetchWithNtlm, prepareAuth, setHeader, signRequest } from './auth/index.js'
 import {
   assertNoUnresolvedTemplates,
@@ -73,6 +75,11 @@ export interface SecureRequestAdapter {
   resolveClientCertificate?(url: string, choice?: string): Promise<ResolvedClientCertificate | null>
   /** Whether to follow HTTP redirects. Defaults to true. */
   followRedirects?: boolean
+  /**
+   * Stored cookies to send and update. Omit to turn the jar off. A request can also turn it off
+   * with `metadata.cookie_jar: false`.
+   */
+  cookieJar?: CookieJarAdapter
   /**
    * true  = Electron renderer — WS/gRPC hands off to the UI plugin via wsId/grpcId.
    * false = CLI (voiden-runner) — WS/gRPC connection is handled inline and a
@@ -192,6 +199,19 @@ async function resolveRequestField(
   }
 
   return { key, value }
+}
+
+/** A jar that cannot be read or saved must not fail the request itself. */
+function tolerant(jar: CookieJarAdapter): CookieJarAdapter {
+  const warn = (error: any) => console.warn(`Cookie jar unavailable: ${error?.message ?? error}`)
+  return {
+    getCookies: async (url, context) => {
+      try { return await jar.getCookies(url, context) } catch (error) { warn(error); return [] }
+    },
+    setCookies: async (url, headers) => {
+      try { await jar.setCookies(url, headers) } catch (error) { warn(error) }
+    },
+  }
 }
 
 function createRequestAbortControl(
@@ -570,6 +590,21 @@ export async function executeSecureRequest(
   addDefaultHttpHeaders(headers, url)
   fetchOptions.headers = headers
 
+  // ── 11a. Cookie jar ────────────────────────────────────────────────────────
+  // Before signing: AWS Signature covers the headers, Cookie included.
+  const cookieJar = requestState.metadata?.cookie_jar === false || !adapter.cookieJar
+    ? undefined
+    : tolerant(adapter.cookieJar)
+  let cookieFetch: ReturnType<typeof createCookieFetch> | undefined
+  if (cookieJar) {
+    const cookieKey = Object.keys(headers).find(key => key.toLowerCase() === 'cookie')
+    const manualCookie = cookieKey ? headers[cookieKey] : undefined
+    const merged = mergeCookieHeader(manualCookie, await cookieJar.getCookies(url))
+    deleteHttpHeader(headers, 'Cookie')
+    if (merged) headers.Cookie = merged
+    cookieFetch = createCookieFetch({ jar: cookieJar, followRedirects, manualCookie })
+  }
+
   // ── 11b. Advanced auth ─────────────────────────────────────────────────────
   // AWS Signature and Hawk sign the finished request, so they run now that the URL, headers and
   // body are final. Digest and NTLM answer a challenge from the server and wrap the send below.
@@ -586,7 +621,7 @@ export async function executeSecureRequest(
   }
 
   // ── 12. Execute HTTP request ──────────────────────────────────────────────
-  const challengeContext = { url, init: fetchOptions, headers, config: advancedAuth?.config ?? {} }
+  const challengeContext = { url, init: fetchOptions, headers, config: advancedAuth?.config ?? {}, fetch: cookieFetch }
   let response: Response
   let buffer: ArrayBuffer | null
   try {
@@ -594,7 +629,9 @@ export async function executeSecureRequest(
       ? await fetchWithDigest(challengeContext)
       : advancedAuth?.type === 'ntlm'
         ? await fetchWithNtlm(challengeContext)
-        : await fetch(url, fetchOptions as RequestInit)
+        : cookieFetch
+          ? await cookieFetch(url, fetchOptions)
+          : await fetch(url, fetchOptions as RequestInit)
     buffer = response.body ? await response.arrayBuffer() : null
   } finally {
     abortControl.cleanup()

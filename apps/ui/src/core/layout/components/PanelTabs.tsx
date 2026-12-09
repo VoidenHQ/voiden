@@ -15,7 +15,8 @@ import {
   ChevronDown,
   Check,
   MoreHorizontal,
-  FolderCog } from "lucide-react";
+  FolderCog, Cookie
+} from "lucide-react";
 import { useProjectLock } from "@/core/file-system/hooks";
 import { cn, isMac } from "@/core/lib/utils";
 import { VSCodeFileIcon } from "@/core/lib/vscodeFileIcon";
@@ -91,6 +92,7 @@ const getTabIcon = (tab: Tab): JSX.Element => {
   if (tab.type === "terminal") return <Terminal size={14} />;
   if (tab.type === "grpc") return <Server size={14} />;
   if (tab.type === "environmentEditor") return <Settings2 size={14} />;
+  if (tab.type === "cookieJar") return <Cookie size={14} />;
 
   // For document tabs, check file name and extension. Unsaved/new tabs have
   // no `source` yet (nothing written to disk), so fall back to `title` —

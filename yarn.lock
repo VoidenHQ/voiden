@@ -9489,6 +9489,7 @@ __metadata:
     "@types/node": "npm:^20.14.10"
     "@types/ws": "npm:^8.5.10"
     mime-types: "npm:^2.1.35"
+    tough-cookie: "npm:^6.0.0"
     typescript: "npm:^5.5.3"
     ws: "npm:^8.17.0"
     yaml: "npm:^2.4.2"

@@ -6,6 +6,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FileJar, cookieEnvironmentKey, setCookieJarEnabled } from '@voiden/executors';
 
 const require = createRequire(import.meta.url);
 const selfsigned = require(path.resolve(__dirname, '../../../node_modules/selfsigned'));
@@ -317,5 +318,70 @@ describe('sendScriptRequestFromMain', () => {
     });
     expect(directRes.ok).toBe(true);
     expect(proxiedTunnels).toHaveLength(0);
+  });
+  describe('cookie jar', () => {
+    // /login sets a session cookie; every other path echoes the Cookie header it received.
+    async function cookieServer(): Promise<string> {
+      const srv = http.createServer((req, res) => {
+        if (req.url === '/login') {
+          res.setHeader('Set-Cookie', 'sid=abc123; Path=/');
+          res.end('ok');
+          return;
+        }
+        res.end(JSON.stringify({ cookie: req.headers.cookie ?? '' }));
+      });
+      const { port } = await listenServer(srv);
+      return `http://127.0.0.1:${port}`;
+    }
+    const event = {} as any;
+
+    it('stores the cookie of a login and sends it on the next request', async () => {
+      const base = await cookieServer();
+      const project = await createTempProject();
+      activeProjectPath = project;
+      activeEnvPath = undefined;
+
+      await sendScriptRequestFromMain({ request: `${base}/login`, event });
+      const jar = new FileJar(project, cookieEnvironmentKey(project, undefined, undefined));
+      expect(jar.list().map((cookie) => cookie.name)).toEqual(['sid']);
+
+      const me = await sendScriptRequestFromMain({ request: `${base}/me`, event });
+      expect(me.body).toEqual({ cookie: 'sid=abc123' });
+    });
+
+    it('uses no cookies when the calling request has cookie_jar: false', async () => {
+      const base = await cookieServer();
+      const project = await createTempProject();
+      activeProjectPath = project;
+      activeEnvPath = undefined;
+
+      await sendScriptRequestFromMain({ request: `${base}/login`, event, cookieJar: false });
+      const jar = new FileJar(project, cookieEnvironmentKey(project, undefined, undefined));
+      expect(jar.list()).toEqual([]);
+
+      await sendScriptRequestFromMain({ request: `${base}/login`, event });
+      const me = await sendScriptRequestFromMain({ request: `${base}/me`, event, cookieJar: false });
+      expect(me.body).toEqual({ cookie: '' });
+    });
+
+    it('uses no cookies when the project has the jar turned off', async () => {
+      const base = await cookieServer();
+      const project = await createTempProject();
+      activeProjectPath = project;
+      activeEnvPath = undefined;
+      setCookieJarEnabled(project, false);
+
+      await sendScriptRequestFromMain({ request: `${base}/login`, event });
+      const me = await sendScriptRequestFromMain({ request: `${base}/me`, event });
+      expect(me.body).toEqual({ cookie: '' });
+      expect(new FileJar(project, cookieEnvironmentKey(project, undefined, undefined)).list()).toEqual([]);
+    });
+
+    it('uses no cookies when there is no window (no event) to say which project', async () => {
+      const base = await cookieServer();
+      await sendScriptRequestFromMain({ request: `${base}/login` });
+      const me = await sendScriptRequestFromMain({ request: `${base}/me` });
+      expect(me.body).toEqual({ cookie: '' });
+    });
   });
 });

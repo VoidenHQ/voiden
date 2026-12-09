@@ -46,6 +46,7 @@ import {
 } from '@voiden/executors'
 import { loadEnvFile } from './envFile.js'
 import { resolveCliEnv } from './envProfiles.js'
+import { FileJar, cookieEnvironmentKey, readCookieFile } from '@voiden/executors'
 import {
   appendSessionResults,
   loadSessionResults,
@@ -540,6 +541,12 @@ program
     }
   })
 
+/** The saved-cookie list that matches the environment chosen on the command line. */
+function cliCookieKey(opts: { env?: string; profile?: string | boolean; environment?: string }, projectRoot: string): string {
+  const profile = typeof opts.profile === 'string' ? opts.profile : undefined
+  return cookieEnvironmentKey(projectRoot, profile, opts.env ? resolve(projectRoot, opts.env) : opts.environment)
+}
+
 // ── voiden-runner run ─────────────────────────────────────────────────────────
 
 program
@@ -568,6 +575,7 @@ program
   .option('--verbose', 'Print plugin and script logs')
   .option('--json', 'Output results as JSON (suppresses normal output — useful for CI pipelines)')
   .option('--no-session', 'Completely stateless run — no variables are loaded from disk, shared between files, or saved')
+  .option('--no-cookies', 'Do not store cookies from responses or send stored ones')
   .option('--output-json <file>', 'Write the full result object to a JSON file — pass to the next CLI, script, or tool')
   .option('--csv <path>', 'Export full report (request + response headers, bodies, assertions) to a CSV file')
   .option('--mail', 'Send HTML report to address specified in VOIDEN_MAIL_TO env')
@@ -683,6 +691,14 @@ program
     // Load plugins once for the entire session — not once per file.
     const activePlugins = await loadEnabledPlugins(opts.verbose ?? false)
 
+    // Session mode uses the project's saved cookies (.voiden/cookies.json, shared with the app).
+    // With --no-session each file gets its own jar in memory.
+    const cookieJar = !opts.cookies || (opts.session && !readCookieFile(process.cwd()).enabled)
+      ? false as const
+      : opts.session
+        ? new FileJar(process.cwd(), cliCookieKey(opts, process.cwd()))
+        : undefined
+
     // Collect results
     for (let i = 0; i < resolvedFiles.length; i++) {
       const file = resolvedFiles[i]
@@ -703,6 +719,7 @@ program
             proxy: opts.proxy,
             noProxy: opts.noProxy,
           },
+          cookieJar,
         })
         stopSpinner()
         for (const { result } of results) {

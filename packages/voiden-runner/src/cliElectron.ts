@@ -19,6 +19,7 @@ import {
   executeSecureRequest,
   executeScriptRequest,
   resolveClientCertificate,
+  type CookieJarAdapter,
   type SecureRequestAdapter,
   type ScriptSendRequestOptions,
   type ScriptResponse,
@@ -62,6 +63,14 @@ async function readProjectFile(filePath: string, projectRoot: string | undefined
   }
 }
 
+/** A row of the request's cookies table. */
+export interface CookieRow {
+  key: string
+  value: string
+  enabled: boolean
+  omitIfUnresolved: boolean
+}
+
 /**
  * Resolve both `{{process.VAR}}` (from runtime variables + in-flight script overlay)
  * and plain `{{ENV_VAR}}` placeholders in a single pass.
@@ -102,8 +111,9 @@ function buildCliSecureAdapter(params: {
   followRedirects?: boolean
   timeoutMs?: number
   signal?: AbortSignal
+  cookieJar?: CookieJarAdapter
 }): SecureRequestAdapter {
-  const { env, runtimeVars, projectRoot, network, followRedirects, timeoutMs, signal } = params
+  const { env, runtimeVars, projectRoot, network, followRedirects, timeoutMs, signal, cookieJar } = params
   const replaceVar = (text: string) => Promise.resolve(replaceCliVariables(text, env, runtimeVars))
 
   return {
@@ -116,6 +126,7 @@ function buildCliSecureAdapter(params: {
     followRedirects,
     timeoutMs,
     signal,
+    cookieJar,
     isElectron: false, // CLI: connect inline and return a report in the body
   }
 }
@@ -143,6 +154,7 @@ async function sendSecure(
     projectRoot,
     network,
     followRedirects,
+    cookieJar: (requestState as any).__cliCookies,
   })
 
   try {
@@ -212,6 +224,7 @@ async function sendSecure(
  * @param runtimeVars Shared runtime variable store for the current CLI run.
  * @param projectRoot Project directory for resolving `.voiden/certificates.yaml` paths.
  * @param network Optional CLI proxy/TLS/timeout configuration.
+ * @param cookieJar Cookies to send and store for the sub-requests; omit to send and store none.
  * @returns Function executing one script sub-request and returning a `ScriptResponse`.
  * @example
  * const send = createCliScriptSendRequest(env, runtimeVars, process.cwd(), { insecure: false })
@@ -222,6 +235,7 @@ export function createCliScriptSendRequest(
   runtimeVars: Record<string, any> = {},
   projectRoot?: string,
   network?: CliNetworkOptions,
+  cookieJar?: CookieJarAdapter,
 ): (
   input: string | ScriptSendRequestOptions,
   variablesOverlay?: Record<string, any>,
@@ -246,6 +260,7 @@ export function createCliScriptSendRequest(
       followRedirects,
       timeoutMs,
       signal,
+      cookieJar,
     })
 
     return executeScriptRequest(input, adapter)
@@ -261,6 +276,8 @@ export function createCliScriptSendRequest(
  * @param runtimeVars Shared in-memory runtime variables map (`{{process.xxx}}`).
  * @param projectRoot Optional project directory for resolving relative files and `.voiden/certificates.yaml`.
  * @param network Optional CLI proxy, TLS, and timeout configuration.
+ * @param cookieJar Cookies to send and store; omit to send and store none.
+ * @param cookies Enabled rows of the section's cookies table.
  * @returns CLI Electron-compatible adapter instance.
  * @example
  * const cliElectron = createCliElectron(env, runtimeVars, process.cwd(), { proxy: 'http://localhost:8080' })
@@ -270,6 +287,8 @@ export function createCliElectron(
   runtimeVars: Record<string, any> = {},
   projectRoot?: string,
   network?: CliNetworkOptions,
+  cookieJar?: CookieJarAdapter,
+  cookies: CookieRow[] = [],
 ) {
   return {
     isApp: false,
@@ -283,6 +302,10 @@ export function createCliElectron(
       sendSecure: (requestState: RestApiRequestState, signalState?: any) =>
         sendSecure({
           ...requestState,
+          // The cookies table is read by the runner, for every protocol. {{process.xxx}} is filled
+          // in here because preSendProcess has already run; the executor does the env variables.
+          cookies: (applyProcessVarsToState({ headers: cookies } as any, runtimeVars) as any).headers,
+          __cliCookies: cookieJar,
           __cliEnv: env,
           __cliRuntimeVars: runtimeVars,
           __cliProjectRoot: projectRoot,
