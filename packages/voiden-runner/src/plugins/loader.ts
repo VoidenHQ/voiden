@@ -27,7 +27,7 @@ import { clearSchemas } from '../blockSchemaRegistry.js'
 import { clearRequestContainers } from '../requestContainerRegistry.js'
 import { clearToolProviders } from '../toolRegistry.js'
 import { clearMcpToolCapabilityProvider } from '../mcpToolCapability.js'
-import { readStore, setPluginVersion } from './store.js'
+import { readStore, setPluginVersion, isPluginUninstalled } from './store.js'
 import { isDisabledInElectronApp } from './electronAppState.js'
 import * as https from 'https'
 import { mkdirSync, createWriteStream, existsSync } from 'fs'
@@ -60,7 +60,7 @@ function downloadToFile(url: string, destPath: string, hops = 5): Promise<void> 
  * version we record locally always matches what we actually downloaded and
  * `plugin update` can detect drift against the registry.
  */
-export async function downloadCoreRunner(pluginId: string, repo: string, assetName: string, version: string, verbose: boolean): Promise<boolean> {
+export async function downloadCoreRunner(pluginId: string, repo: string, assetName: string, version: string, verbose: boolean, recordVersion = true): Promise<boolean> {
   const destPath = getCoreRunnerPath(pluginId)
   mkdirSync(dirname(destPath), { recursive: true })
 
@@ -87,9 +87,38 @@ export async function downloadCoreRunner(pluginId: string, repo: string, assetNa
   // redirect body, leaving a 0-byte runner.js.
   await downloadToFile(asset.browser_download_url, destPath)
 
-  setPluginVersion(pluginId, version)
+  // Recording creates a plugins.json entry with an explicit `enabled: true`,
+  // which then overrides the app's own enable/disable state — skip it for
+  // background auto-installs the user never asked for.
+  if (recordVersion) setPluginVersion(pluginId, version)
   if (verbose) console.log(`  [plugins] Downloaded ${assetName}@${version} → ${destPath}`)
   return true
+}
+
+/**
+ * Downloads the runner for every enabled core plugin that has none locally
+ * (neither bundled nor cached). Explicitly uninstalled plugins are skipped —
+ * hasCoreRunner() is false for them, but so is isPluginUninstalled()'s intent.
+ * Returns the ids that were downloaded. Never throws; failures are reported
+ * on stderr only.
+ */
+export async function installMissingCoreRunners(): Promise<string[]> {
+  const missing = (await getCorePlugins()).filter(
+    (def) => isCorePluginEnabled(def.name) && !isPluginUninstalled(def.name) && !hasCoreRunner(def.name),
+  )
+  const results = await Promise.allSettled(
+    missing.map(async (def) => {
+      const ok = await downloadCoreRunner(def.name, def.repo, def.runnerAsset, def.version, false, false)
+      if (!ok) throw new Error(`no "${def.runnerAsset}" asset in release v${def.version}`)
+      return def.name
+    }),
+  )
+  const installed: string[] = []
+  results.forEach((r, i) => {
+    if (r.status === 'fulfilled') installed.push(r.value)
+    else console.warn(`  [plugins] Could not download runner for "${missing[i].name}": ${r.reason?.message ?? r.reason}`)
+  })
+  return installed
 }
 
 // ─── Per-plugin enabled check ─────────────────────────────────────────────────
@@ -203,7 +232,8 @@ export async function loadEnabledPlugins(
     }
 
     if (!hasCoreRunner(def.name)) {
-      console.log(`  [plugins] "${def.name}" not installed — run: voiden-runner plugin install ${def.name}`)
+      // stderr, never stdout: stdout is the JSON-RPC channel under mcp-stdio (#672).
+      console.warn(`  [plugins] "${def.name}" not installed — run: voiden-runner plugin install ${def.name}`)
       continue
     }
 

@@ -45,7 +45,8 @@ export type { BuildMcpServerOptions, SelectedEnv } from './mcpServing.js'
 // see managementTools.ts's own doc comment for why. Lets a caller give an
 // agent write access to the local plugin cache (install/update) on top of
 // the 6 fixed tools everyone gets.
-export { registerPluginManagementTools } from './plugins/managementTools.js'
+export { registerPluginManagementTools, autoInstallMissingRunners } from './plugins/managementTools.js'
+export { setBundledRunnersDirs } from './plugins/registry.js'
 
 // Shared CLI pretty-printing for a RunResult — same --show-req/--show-res
 // detail and per-request formatting `voiden-runner run` itself uses,

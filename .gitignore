@@ -54,6 +54,7 @@ tokensInfo.json# Font files
 apps/electron/skills/core/
 apps/electron/bundled-plugins/
 apps/electron/bundled-main-plugins/
+apps/electron/bundled-runners/
 apps/electron/src/bundled-plugins/
 apps/electron/src/bundled-main-plugins/
 apps/electron/src/extensions.json

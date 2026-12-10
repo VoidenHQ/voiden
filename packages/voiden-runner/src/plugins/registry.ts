@@ -13,10 +13,10 @@
  * plugins do: ~/.voiden/extensions/{id}/runner.js
  */
 
-import { join } from 'path'
+import { join, dirname } from 'path'
 import { homedir } from 'os'
 import { existsSync, statSync, readFileSync } from 'fs'
-import { pathToFileURL } from 'url'
+import { pathToFileURL, fileURLToPath } from 'url'
 import { getRegistry, type RegistryEntry } from './registryCache.js'
 import { getInstalledVersion, isPluginUninstalled } from './store.js'
 
@@ -36,11 +36,24 @@ function isValidRunnerFile(path: string): boolean {
 // Resolves the bundled-runners/ directory shipped inside the @voiden/runner
 // package itself (built by scripts/build-runners.mjs from plugins whose
 // plugin-registry entry has `bundled: true`). Two candidates: monorepo dev
-// layout vs. the npm-installed package layout.
+// layout vs. the npm-installed package layout. Hosts that ship the runners
+// somewhere else (the Electron app's `voiden` CLI, which keeps them in its
+// resources/ dir) register that location first via setBundledRunnersDirs().
+let extraBundledRunnersDirs: string[] = []
+
+/** Extra bundled-runners/ locations to check first (e.g. the packaged app's resources dir). */
+export function setBundledRunnersDirs(dirs: string[]): void {
+  extraBundledRunnersDirs = dirs
+  bundledVersionsCache = undefined
+}
+
 function getBundledRunnersDir(): string | null {
+  // fileURLToPath, not URL.pathname — pathname yields "/C:/..." on Windows.
+  const here = dirname(fileURLToPath(import.meta.url))
   const candidates = [
-    join(new URL('.', import.meta.url).pathname, '../../../../packages/voiden-runner/bundled-runners'),
-    join(new URL('.', import.meta.url).pathname, '../../bundled-runners'),
+    ...extraBundledRunnersDirs,
+    join(here, '../../../../packages/voiden-runner/bundled-runners'),
+    join(here, '../../bundled-runners'),
   ]
   for (const dir of candidates) {
     if (existsSync(dir)) return dir
