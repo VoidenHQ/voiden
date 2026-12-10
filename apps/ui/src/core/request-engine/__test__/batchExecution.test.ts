@@ -106,6 +106,17 @@ describe("batchExecution utilities", () => {
     expect(isBatchResponseSuccess({ statusCode: 0, error: "fetch failed", metadata: { assertionResults: passing } })).toBe(false);
     expect(isBatchResponseSuccess({ statusCode: 404, metadata: { assertionResults: { totalAssertions: 0 } } })).toBe(false);
   });
+
+  it("counts script assertions and script errors", () => {
+    const passing = { totalAssertions: 2, failedAssertions: 0 };
+    const failing = { totalAssertions: 2, failedAssertions: 1 };
+    expect(isBatchResponseSuccess({ statusCode: 500, metadata: { scriptAssertionResults: passing } })).toBe(true);
+    expect(isBatchResponseSuccess({ statusCode: 200, metadata: { scriptAssertionResults: failing } })).toBe(false);
+    expect(isBatchResponseSuccess({ statusCode: 200, metadata: { assertionResults: passing, scriptAssertionResults: failing } })).toBe(false);
+    expect(isBatchResponseSuccess({ statusCode: 200, metadata: { assertionResults: failing, scriptAssertionResults: passing } })).toBe(false);
+    expect(isBatchResponseSuccess({ statusCode: 200, metadata: { postScriptError: "boom" } })).toBe(false);
+    expect(isBatchResponseSuccess({ statusCode: 200, metadata: { assertionResults: passing, postScriptError: "boom" } })).toBe(false);
+  });
 });
 
 describe("useResponseStore batch execution progress", () => {
