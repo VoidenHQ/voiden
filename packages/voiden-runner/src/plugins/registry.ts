@@ -13,10 +13,11 @@
  * plugins do: ~/.voiden/extensions/{id}/runner.js
  */
 
-import { join, dirname } from 'path'
+import { join } from 'path'
 import { homedir } from 'os'
-import { existsSync, statSync, readFileSync } from 'fs'
-import { pathToFileURL, fileURLToPath } from 'url'
+import { existsSync, statSync } from 'fs'
+import { pathToFileURL } from 'url'
+import { getBundledRunnersDir, readBundledJson } from './bundledRunners.js'
 import { getRegistry, type RegistryEntry } from './registryCache.js'
 import { getInstalledVersion, isPluginUninstalled } from './store.js'
 
@@ -33,34 +34,6 @@ function isValidRunnerFile(path: string): boolean {
   }
 }
 
-// Resolves the bundled-runners/ directory shipped inside the @voiden/runner
-// package itself (built by scripts/build-runners.mjs from plugins whose
-// plugin-registry entry has `bundled: true`). Two candidates: monorepo dev
-// layout vs. the npm-installed package layout. Hosts that ship the runners
-// somewhere else (the Electron app's `voiden` CLI, which keeps them in its
-// resources/ dir) register that location first via setBundledRunnersDirs().
-let extraBundledRunnersDirs: string[] = []
-
-/** Extra bundled-runners/ locations to check first (e.g. the packaged app's resources dir). */
-export function setBundledRunnersDirs(dirs: string[]): void {
-  extraBundledRunnersDirs = dirs
-  bundledVersionsCache = undefined
-}
-
-function getBundledRunnersDir(): string | null {
-  // fileURLToPath, not URL.pathname — pathname yields "/C:/..." on Windows.
-  const here = dirname(fileURLToPath(import.meta.url))
-  const candidates = [
-    ...extraBundledRunnersDirs,
-    join(here, '../../../../packages/voiden-runner/bundled-runners'),
-    join(here, '../../bundled-runners'),
-  ]
-  for (const dir of candidates) {
-    if (existsSync(dir)) return dir
-  }
-  return null
-}
-
 function getBundledRunnerPath(pluginId: string): string | null {
   const dir = getBundledRunnersDir()
   if (!dir) return null
@@ -70,14 +43,8 @@ function getBundledRunnerPath(pluginId: string): string | null {
 
 let bundledVersionsCache: Record<string, string> | undefined
 function getBundledVersions(): Record<string, string> {
-  if (bundledVersionsCache) return bundledVersionsCache
-  const dir = getBundledRunnersDir()
-  try {
-    bundledVersionsCache = dir ? JSON.parse(readFileSync(join(dir, 'versions.json'), 'utf-8')) : {}
-  } catch {
-    bundledVersionsCache = {}
-  }
-  return bundledVersionsCache!
+  bundledVersionsCache ??= readBundledJson<Record<string, string>>('versions.json') ?? {}
+  return bundledVersionsCache
 }
 
 /** Version of the copy currently bundled inside the package (not the latest registry version). */

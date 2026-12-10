@@ -11,7 +11,9 @@
  * Each bundled plugin that ships a src/runner.ts also has a build-runner.mjs.
  * This script runs each one and copies the output to bundled-runners/, plus
  * a versions.json recording the exact version bundled (used to detect when a
- * newer release is available — see packages/voiden-runner/src/plugins/registry.ts).
+ * newer release is available — see packages/voiden-runner/src/plugins/registry.ts)
+ * and a registry.json snapshot of the core plugins, used when the registry can't
+ * be reached (see packages/voiden-runner/src/plugins/registryCache.ts).
  *
  * Usage (from monorepo root):
  *   node scripts/build-runners.mjs
@@ -50,6 +52,8 @@ const registry = JSON.parse(readFileSync(registryPath, 'utf8'))
 const bundledIds = new Set(
   registry.filter(p => p.type === 'core' && p.hasRunner && p.bundled).map(p => p.id)
 )
+
+writeFileSync(join(outDir, 'registry.json'), JSON.stringify(registry.filter(p => p.type === 'core'), null, 2) + '\n')
 
 const targetId = process.argv[2] || null
 

@@ -462,6 +462,9 @@ const config: ForgeConfig = {
           if (runnerVersions[id]) stagedRunnerVersions[id] = runnerVersions[id];
           console.log(`Staged runner: ${f}`);
         }
+        // Plugin list for a first `voiden` CLI run that can't reach the registry.
+        const runnerRegistry = path.join(runnersSrcDir, "registry.json");
+        if (fs.existsSync(runnerRegistry)) fs.copyFileSync(runnerRegistry, path.join(stagingRunnersDir, "registry.json"));
       } else {
         console.warn("No bundled-runners found — the voiden CLI will download runners on demand");
       }

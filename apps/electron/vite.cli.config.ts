@@ -1,5 +1,5 @@
 import type { ConfigEnv, UserConfig } from 'vite';
-import { defineConfig, mergeConfig } from 'vite';
+import { defaultServerConditions, defineConfig, mergeConfig } from 'vite';
 import { getBuildConfig, getBuildDefine, external, pluginHotRestart } from './vite.base.config';
 
 // Builds src/voiden-cli.ts (the `voiden agent`/`run`/`mcp-stdio` command
@@ -36,6 +36,9 @@ export default defineConfig((env) => {
     plugins: [pluginHotRestart('restart')],
     define,
     resolve: {
+      // Vite's defaults include the "browser" condition, which bundles `ws`'s
+      // browser stub (it only throws) and breaks every WebSocket request.
+      conditions: [...defaultServerConditions],
       mainFields: ['module', 'jsnext:main', 'jsnext'],
     },
   };
