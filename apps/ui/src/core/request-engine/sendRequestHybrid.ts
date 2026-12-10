@@ -377,6 +377,12 @@ export async function sendRequestHybrid(
     // ========================================
     // UI PROCESS - Stage 1: Pre-processing
     // ========================================
+    // Carried on the request itself so hooks never have to guess which file they
+    // belong to when several requests run at once.
+    if (requestFilePath) {
+      requestState.metadata = { ...requestState.metadata, requestFilePath };
+    }
+
     let preProcessingCancelled = false;
     await hookRegistry.executeHooks(PipelineStage.PreProcessing, {
       editor,
@@ -435,9 +441,6 @@ export async function sendRequestHybrid(
     console.log('[sendRequestHybrid] method before Electron:', requestState.method, 'url:', requestState.url);
 
     // Send to Electron for secure processing
-    if (requestFilePath) {
-      requestState.metadata = { ...requestState.metadata, requestFilePath };
-    }
     const electronResponse = await window.electron.request.sendSecure(
       requestState,
       signal ? { aborted: signal.aborted } : undefined

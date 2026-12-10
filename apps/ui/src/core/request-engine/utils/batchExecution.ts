@@ -36,6 +36,9 @@ export interface BatchResponseLike {
   error?: unknown;
   metadata?: {
     assertionResults?: { totalAssertions?: number; failedAssertions?: number };
+    scriptAssertionResults?: { totalAssertions?: number; failedAssertions?: number };
+    preScriptError?: unknown;
+    postScriptError?: unknown;
   } | null;
 }
 
@@ -188,8 +191,9 @@ export async function getExecutableSectionIndices(
 
 /**
  * Determines whether a completed `executeRequest` response counts as succeeded
- * in batch execution progress. Null responses and returned `error` strings are
- * failed. When the request has assertions they decide (an expected 404 with
+ * in batch execution progress. Null responses, returned `error` strings and
+ * scripts that threw are failed. When the request has assertions (assertion
+ * blocks or `voiden.assert()` in scripts) they decide (an expected 404 with
  * passing assertions succeeds), matching the CLI runner; otherwise HTTP 4xx/5xx
  * and statusCode `0` are failed.
  *
@@ -200,9 +204,11 @@ export function isBatchResponseSuccess(response: BatchResponseLike | null | unde
   if (!response) return false;
   if (typeof response.error === "string" && response.error.trim().length > 0) return false;
   if (response.error) return false;
-  const assertions = response.metadata?.assertionResults;
-  if (assertions && (assertions.totalAssertions ?? 0) > 0) {
-    return (assertions.failedAssertions ?? 0) === 0;
+  const { metadata } = response;
+  if (metadata?.preScriptError || metadata?.postScriptError) return false;
+  const assertions = [metadata?.assertionResults, metadata?.scriptAssertionResults];
+  if (assertions.some((a) => (a?.totalAssertions ?? 0) > 0)) {
+    return assertions.every((a) => (a?.failedAssertions ?? 0) === 0);
   }
   if (typeof response.statusCode === "number") {
     return response.statusCode > 0 && response.statusCode < 400;
