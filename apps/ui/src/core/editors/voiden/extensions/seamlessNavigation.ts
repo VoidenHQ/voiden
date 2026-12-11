@@ -14,6 +14,31 @@ import { isResSuggestionOpen } from './VariableResSuggestion';
  * Enables smooth arrow key navigation between Tiptap content and embedded CodeMirror blocks.
  * When pressing up/down arrows at document boundaries, it focuses into/out of code blocks.
  */
+
+/**
+ * Blocks the arrow keys can step into. Plugins register many such blocks (pre/post
+ * scripts, assertions, ...), so rather than a fixed list of names we use the same rule
+ * as Vim mode (vim/prosemirror/blockNav.ts): an atom block that draws its own
+ * CodeMirror editor. The named list stays as a fallback for before the DOM is mounted.
+ */
+const KNOWN_CODE_BLOCKS = [
+  'codeBlock', 'json_body', 'xml_body', 'gqlquery', 'gqlbody', 'gqlvariables',
+  'request-headers', 'response-headers', 'response-body',
+];
+
+function isCodeEditorBlock(view: any, node: any, pos: number | null): boolean {
+  if (!node || node.isText) return false;
+  if (KNOWN_CODE_BLOCKS.includes(node.type.name)) return true;
+  if (!view || pos == null || !node.isAtom) return false;
+  try {
+    const dom = view.nodeDOM(pos) as HTMLElement | null;
+    const content = dom?.querySelector?.('.cm-content') as any;
+    return !!content?.cmView?.view;
+  } catch {
+    return false;
+  }
+}
+
 export const SeamlessNavigation = Extension.create({
   name: 'seamlessNavigation',
 
@@ -26,6 +51,7 @@ export const SeamlessNavigation = Extension.create({
     let skipAppendTransaction = false;
     let pendingCodeMirrorFocus: any = null;
     let isSettingCodeMirrorFocus = false;
+    let currentView: any = null;
     return [
       new Plugin({
         key: new PluginKey('seamlessNavigation'),
@@ -576,7 +602,7 @@ export const SeamlessNavigation = Extension.create({
                 }
 
                 // If this is a CodeMirror block, we need to focus it via DOM
-                if (codeBlockTypes.includes(targetNode.type.name)) {
+                if (isCodeEditorBlock(currentView, targetNode, targetPos)) {
                   const direction = enterAtEnd ? 'end' : 'start';
                   pendingCodeMirrorFocus = {
                     pos: targetPos,
@@ -654,6 +680,7 @@ export const SeamlessNavigation = Extension.create({
         },
 
         view: (editorView) => {
+          currentView = editorView;
           let lastFocusedPos = -1; // Track to avoid re-focusing on same position
 
           return {
@@ -686,7 +713,7 @@ export const SeamlessNavigation = Extension.create({
               const movingForward = !prevState || $anchor.pos >= prevState.selection.$anchor.pos;
 
               // If we just moved and we're adjacent to a CodeMirror block, focus it
-              if (pendingCodeMirrorFocus && codeBlockTypes.includes(pendingCodeMirrorFocus.targetNode.type.name)) {
+              if (pendingCodeMirrorFocus && isCodeEditorBlock(editorView, pendingCodeMirrorFocus.targetNode, pendingCodeMirrorFocus.pos)) {
                 targetCodeMirror = pendingCodeMirrorFocus.targetNode;
                 // If moving forward (down/right), start at beginning; if backward (up/left), start at end
                 direction = pendingCodeMirrorFocus.direction;
