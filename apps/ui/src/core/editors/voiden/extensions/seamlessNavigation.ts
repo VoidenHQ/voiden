@@ -26,7 +26,7 @@ const KNOWN_CODE_BLOCKS = [
   'request-headers', 'response-headers', 'response-body',
 ];
 
-function isCodeEditorBlock(view: any, node: any, pos: number | null): boolean {
+export function isCodeEditorBlock(view: any, node: any, pos: number | null): boolean {
   if (!node || node.isText) return false;
   if (KNOWN_CODE_BLOCKS.includes(node.type.name)) return true;
   if (!view || pos == null || !node.isAtom) return false;
