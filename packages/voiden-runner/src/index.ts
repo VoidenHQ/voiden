@@ -54,6 +54,8 @@ import {
   loadSessionResults,
   clearSession,
 } from './session.js'
+import { shouldSaveRuntimeVars, saveRuntimeVars } from './savedVariables.js'
+import type { RunResult, CliReportEntry } from './types.js'
 import { printRequestResult, printRunSummary, printIterationHeader } from './cliPrint.js'
 import type { IterationRow } from './iterationData.js'
 import { loadIterationData, summarizeIterations, type IterationSummary } from './iterationRun.js'
@@ -518,9 +520,12 @@ program
 
     // Load persisted runtime variables if not disabled
     const VARS_PATH = join(STORE_DIR, '.process.env.json')
+    // True once the saved file was read, so a run that removes every variable still rewrites it.
+    let loadedSavedVars = false
     if (opts.session && existsSync(VARS_PATH)) {
       try {
         const data = JSON.parse(readFileSync(VARS_PATH, 'utf-8'))
+        loadedSavedVars = true
         Object.assign(runtimeVars, data)
         if (opts.verbose) console.log(chalk.gray(`  [vars] Loaded ${Object.keys(data).length} persisted variables from ${VARS_PATH}`))
       } catch {
@@ -613,11 +618,10 @@ program
 
     const totalMs = Date.now() - runStart
 
-    // Save runtime variables if not disabled
-    if (opts.session && Object.keys(runtimeVars).length > 0) {
+    // Save runtime variables if not disabled (see shouldSaveRuntimeVars for the empty case).
+    if (opts.session && shouldSaveRuntimeVars(runtimeVars, loadedSavedVars)) {
       try {
-        mkdirSync(STORE_DIR, { recursive: true })
-        writeFileSync(VARS_PATH, JSON.stringify(runtimeVars, null, 2), 'utf-8')
+        saveRuntimeVars(VARS_PATH, runtimeVars)
         if (!opts.json) console.log(chalk.gray(`  [vars] Saved ${Object.keys(runtimeVars).length} runtime variables to ${VARS_PATH}`))
       } catch (err: any) {
         if (opts.verbose) console.error(chalk.red(`  [vars] Failed to save runtime variables: ${err?.message}`))
