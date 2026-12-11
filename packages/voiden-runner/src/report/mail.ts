@@ -166,10 +166,12 @@ function resultCard(file: string, result: RunResult, iteration?: number): string
   </div>`
 }
 
-function buildHtml(
+export function buildHtml(
   results: RunEntry[],
   totalMs: number,
   attachments: { csv?: string; json?: string } = {},
+  /** `standalone`: the HTML is a file on its own, not an email body, so the attachment footer is omitted. */
+  options: { standalone?: boolean } = {},
 ): string {
   const passed = results.filter(r => r.result.success).length
   const failed = results.length - passed
@@ -184,6 +186,12 @@ function buildHtml(
   const attachNote = parts.length > 0
     ? `Detailed logs attached as <strong>${parts.join(' &amp; ')}</strong>.`
     : 'Run with <code style="background:#121c31;padding:1px 5px;border-radius:3px">--csv</code> or <code style="background:#121c31;padding:1px 5px;border-radius:3px">--output-json</code> to attach detailed logs.'
+
+  const footer = options.standalone ? '' : `  <!-- Footer -->
+  <div style="border-top:1px solid #18233b;padding-top:18px;text-align:center;color:#67728c;font-size:12px">
+    ${attachNote}
+  </div>
+`
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -243,11 +251,7 @@ function buildHtml(
   </div>
   <div style="margin-bottom:24px">${passedCards}</div>` : ''}
 
-  <!-- Footer -->
-  <div style="border-top:1px solid #18233b;padding-top:18px;text-align:center;color:#67728c;font-size:12px">
-    ${attachNote}
-  </div>
-
+${footer}
 </div>
 </body>
 </html>`

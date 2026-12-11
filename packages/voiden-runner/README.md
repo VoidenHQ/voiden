@@ -29,7 +29,7 @@ GitHub Actions, GitLab CI, Docker, and more.
   - [voiden-advanced-auth](#voiden-advanced-auth)
   - [voiden-graphql](#voiden-graphql)
 - [Output formats](#output-formats)
-- [Reports — CSV, JSON, and email](#reports--csv-json-and-email)
+- [Reports — CSV, JUnit, HTML, JSON, and email](#reports--csv-junit-html-json-and-email)
 - [Exit codes](#exit-codes)
 - [CI/CD](#cicd)
 - [Supported protocols](#supported-protocols)
@@ -106,6 +106,8 @@ voiden-runner run <paths...> [options]
 | `--no-session` | Completely stateless run — no variables are loaded from disk, shared between files, or saved |
 | `--output-json <file>` | Write the full result object to a JSON file (also attached to email if `--mail` is used) |
 | `--csv <path>` | Export full report to a CSV file. Use `.` for the current directory (auto-generates filename) |
+| `--junit <path>` | Export a JUnit XML report (one `<testsuite>` per file; no headers or bodies). Use `.` for the current directory (auto-generates filename) |
+| `--html <path>` | Export a standalone HTML report (same layout as the email report; includes headers and bodies). Use `.` for the current directory (auto-generates filename) |
 | `--mail` | Send HTML report to the address in `VOIDEN_MAIL_TO` env |
 | `--mail-to <address>` | Send HTML report to this email address |
 | `--mail-from <address>` | Sender address (default: `VOIDEN_MAIL_FROM` env) |
@@ -145,6 +147,8 @@ variables are preserved).
 |---|---|
 | `-e, --env <path>` | `.env` file for SMTP configuration |
 | `--csv <path>` | Export session results to a CSV file |
+| `--junit <path>` | Export session results as a JUnit XML report (one `<testsuite>` per file; no headers or bodies) |
+| `--html <path>` | Export session results as a standalone HTML report (includes headers and bodies) |
 | `--output-json <file>` | Write session results to a JSON file (also attached to email if `--mail` is used) |
 | `--mail` | Send HTML report to `VOIDEN_MAIL_TO` (attaches `--csv` and/or `--output-json` if provided) |
 | `--mail-to <address>` | Send HTML report to this address |
@@ -694,7 +698,7 @@ Both flags can be combined — the JSON goes to stdout AND to a file simultaneou
 
 ---
 
-## Reports — CSV, JSON, and email
+## Reports — CSV, JUnit, HTML, JSON, and email
 
 ### CSV
 
@@ -713,6 +717,45 @@ CSV columns: `File`, `Protocol`, `Method`, `URL`, `Success`, `Status`,
 
 Results from a [`--data`](#data-driven-runs) run get an `Iteration` column
 right after `File`.
+
+### JUnit XML
+
+```bash
+# CI-friendly: one file per run
+voiden-runner run ./tests/ --junit ./results/junit.xml
+
+# Write to a directory (auto-generates filename: voiden-report-<timestamp>.xml)
+voiden-runner run ./tests/ --junit ./results/
+```
+
+The report has one `<testsuite>` per `.void` file and one `<testcase>` per
+request (`name` is `METHOD url`, plus `(iteration n)` in a [`--data`](#data-driven-runs) run;
+`classname` is the file, relative to the working directory). Each test case is
+exactly one of:
+
+- **passed** — no child element
+- **`<failure>`** — one or more assertions failed; the body lists each with its
+  expected and actual values
+- **`<error>`** — the request itself did not succeed: a network/runner error, or
+  an unsuccessful response (non-2xx/3xx) that has no failed assertion to blame.
+  An error takes precedence over a failure, so a test case is never counted twice.
+
+Request and response headers and bodies are never written to the JUnit file, so
+it is safe to publish as a CI artifact; assertion values are truncated to 200
+characters. The request URL (including any query string) is part of the test
+name.
+
+### HTML
+
+```bash
+voiden-runner run ./tests/ --html ./results/report.html
+```
+
+Writes the same HTML report that `--mail` sends, minus the email attachment footer, to a file. Unlike
+JUnit, it includes request and response headers and bodies (the same as `--csv`),
+so treat it as sensitive if your requests carry credentials.
+
+`--csv`, `--junit`, `--html` and `--output-json` can all be used in the same run.
 
 ### Email
 
