@@ -1,4 +1,5 @@
 import { ipcMain, app, BrowserWindow } from 'electron'
+import { isSafePathSegment } from '../safePath'
 import path from 'node:path'
 import fs from 'node:fs/promises'
 import { existsSync, watch, readFileSync } from 'node:fs'
@@ -541,7 +542,18 @@ export function registerCoreExtensionsIpcHandlers(): void {
 
   ipcMain.handle('coreExtensions:readPluginFile', async (_event, filePath: string): Promise<string | null> => {
     try {
-      return await fs.readFile(filePath, 'utf8')
+      // Plugin bundles only: the OTA cache or the app's bundled-plugins folder.
+      const bundledDir = app.isPackaged
+        ? path.join(process.resourcesPath, 'bundled-plugins')
+        : path.join(app.getAppPath(), 'bundled-plugins')
+      const real = await fs.realpath(filePath)
+      const roots = await Promise.all([getCacheDir(), bundledDir].map((d) => fs.realpath(d).catch(() => d)))
+      const inside = roots.some((root) => {
+        const rel = path.relative(root, real)
+        return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)
+      })
+      if (!inside) return null
+      return await fs.readFile(real, 'utf8')
     } catch {
       return null
     }
@@ -549,6 +561,7 @@ export function registerCoreExtensionsIpcHandlers(): void {
 
   /** Returns parsed changelog.json for a cached plugin, or null if not available. */
   ipcMain.handle('coreExtensions:getChangelog', async (_event, pluginId: string): Promise<any[] | null> => {
+    if (!isSafePathSegment(pluginId)) return null
     const cachePath = path.join(getCacheDir(), pluginId, 'changelog.json')
     const bundledDir = app.isPackaged
       ? path.join(process.resourcesPath, 'bundled-plugins')
@@ -615,6 +628,8 @@ export function registerCoreExtensionsIpcHandlers(): void {
 
   /** Delete the OTA-cached bundle for a core plugin and mark it as user-uninstalled. */
   ipcMain.handle('coreExtensions:deleteCache', async (_event, pluginId: string): Promise<void> => {
+    // The id is joined onto the cache folder and deleted recursively below.
+    if (!isSafePathSegment(pluginId)) throw new Error('Invalid plugin id')
     const cacheDir = getCacheDir()
     // Mark as uninstalled so bundled plugins also show the Install button after removal.
     try {

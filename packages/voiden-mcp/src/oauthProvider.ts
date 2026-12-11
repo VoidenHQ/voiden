@@ -66,10 +66,18 @@ function escapeHtml(s: string): string {
  * there'd be nothing to see. The meta-refresh + inline script both navigate
  * to the same URL; the visible link is the fallback if both are blocked.
  */
-function renderAutoApprovePage(clientName: string, redirectUrl: string): string {
+export function renderAutoApprovePage(clientName: string, redirectUrl: string): string {
   const safeName = escapeHtml(clientName)
   const safeUrlAttr = escapeHtml(redirectUrl)
+  // JSON.stringify does not escape "<", so a redirect URI holding
+  // "</script><script>…" would end this script and start the attacker's.
+  // Escaping < > & and the JS line separators keeps it one string literal.
   const safeUrlJs = JSON.stringify(redirectUrl)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029')
   return `<!doctype html>
 <html>
 <head>

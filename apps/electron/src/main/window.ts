@@ -10,6 +10,7 @@ import { setActiveDirectory } from "./ipc/directory";
 import { handleDeeplink } from "./deeplink";
 import { windowManager } from "./windowManager";
 import { guardUnsavedOnClose } from "./unsavedGuard";
+import { guardWindowNavigation } from "./safeExternal";
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string;
 declare const MAIN_WINDOW_VITE_NAME: string;
@@ -561,6 +562,8 @@ export async function createWindow(initialBounds?: InitialWindowBounds): Promise
       titleBarStyle: "hidden",
     } : { frame: false })
   });
+  // Links and window.open never load another page inside the app window.
+  guardWindowNavigation(mainWindow);
   mainWindow.on("ready-to-show", () => {
     // Reapply size before show() — on macOS the OS can silently adjust window
     // dimensions between construction and ready-to-show, so we set them again

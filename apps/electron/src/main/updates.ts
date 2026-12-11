@@ -341,8 +341,26 @@ function downloadAndInstallPackage(url: string, type: "deb" | "rpm" | "appimage"
   }
 
   const extension = type === "appimage" ? "AppImage" : (type === "deb" ? "deb" : "rpm");
-  const tmpPath = path.join(app.getPath("temp"), `voiden-latest.${extension}`);
-  const file = fs.createWriteStream(tmpPath);
+  // The package is installed as root (pkexec), so it is downloaded into a fresh
+  // folder only this user can open (mkdtemp makes it 0700), and the file is
+  // created new ("wx"): another user on the machine can neither swap the file
+  // nor point a symlink at it, as they could with a fixed name in shared /tmp.
+  let tmpDir: string;
+  try {
+    tmpDir = fs.mkdtempSync(path.join(app.getPath("temp"), "voiden-update-"));
+  } catch (err: any) {
+    setUpdateState(UpdateState.ERROR);
+    showToast("error", "Update Download Failed", `Could not create a download folder: ${err?.message ?? err}`);
+    return;
+  }
+  const tmpPath = path.join(tmpDir, `voiden-latest.${extension}`);
+  const file = fs.createWriteStream(tmpPath, { flags: "wx", mode: 0o600 });
+  const failDownload = (title: string, message: string) => {
+    setUpdateState(UpdateState.ERROR);
+    showToast("error", title, message);
+    file.destroy();
+    fs.rm(tmpDir, { recursive: true, force: true }, () => {});
+  };
 
   const requestOptions = {
     headers: {
@@ -356,23 +374,35 @@ function downloadAndInstallPackage(url: string, type: "deb" | "rpm" | "appimage"
   let redirectCount = 0;
 
   function doDownload(downloadUrl: string) {
+    // Only ever download the package over HTTPS, redirects included.
+    let target: URL;
+    try {
+      target = new URL(downloadUrl);
+    } catch {
+      failDownload("Update Download Failed", "The update address is not a valid URL.");
+      return;
+    }
+    if (target.protocol !== "https:") {
+      failDownload("Update Download Failed", "Refused to download the update over a connection that is not HTTPS.");
+      return;
+    }
     https
-      .get(downloadUrl, requestOptions, (response) => {
+      .get(target, requestOptions, (response) => {
         // Handle redirects
         if (response.statusCode && response.statusCode >= 300 && response.statusCode < 400 && response.headers.location) {
+          response.resume();
           redirectCount++;
           if (redirectCount > maxRedirects) {
-            setUpdateState(UpdateState.ERROR);
-            showToast("error", "Update Download Failed", "Too many redirects while downloading update.");
+            failDownload("Update Download Failed", "Too many redirects while downloading update.");
             return;
           }
-          doDownload(response.headers.location);
+          doDownload(new URL(response.headers.location, target).toString());
           return;
         }
 
         if (response.statusCode !== 200) {
-          setUpdateState(UpdateState.ERROR);
-          showToast("error", "Update Download Failed", `Failed to download update: ${response.statusCode}`);
+          response.resume();
+          failDownload("Update Download Failed", `Failed to download update: ${response.statusCode}`);
           return;
         }
 
@@ -414,11 +444,11 @@ function downloadAndInstallPackage(url: string, type: "deb" | "rpm" | "appimage"
         });
       })
       .on("error", (err) => {
-        setUpdateState(UpdateState.ERROR);
-        showToast("error", "Download Error", err.message);
+        failDownload("Download Error", err.message);
       });
   }
 
+  file.on("error", (err) => failDownload("Update Download Failed", err.message));
   doDownload(url);
 }
 
@@ -453,7 +483,8 @@ function installPackage(filePath: string, type: "deb" | "rpm" | "appimage") {
   const command = type === "deb" ? ["dpkg", "-i", filePath] : ["rpm", "-Uvh", filePath];
 
   execFile("pkexec", command, (error, _stdout, stderr) => {
-    fs.unlink(filePath, () => {});
+    // Remove the private download folder along with the package.
+    fs.rm(path.dirname(filePath), { recursive: true, force: true }, () => {});
 
     if (error) {
       setUpdateState(UpdateState.ERROR);

@@ -6,7 +6,8 @@
  * Supports both core (bundled) and community (dynamic require) extensions.
  */
 
-import { ipcMain, shell, BrowserWindow, IpcMainInvokeEvent } from "electron";
+import { ipcMain, BrowserWindow, IpcMainInvokeEvent } from "electron";
+import { openExternalSafely } from "./safeExternal";
 import path from "node:path";
 import type {
   ElectronExtensionContext,
@@ -134,7 +135,7 @@ function createContextForExtension(extensionId: string): {
     // ── Shell API ─────────────────────────────────────────────────
     shell: {
       openExternal(url: string) {
-        return shell.openExternal(url);
+        return openExternalSafely(url);
       },
     },
 

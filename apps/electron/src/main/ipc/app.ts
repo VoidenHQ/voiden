@@ -1,11 +1,12 @@
-import { ipcMain, app, shell, dialog, BrowserWindow } from "electron";
+import { ipcMain, app, dialog, BrowserWindow } from "electron";
 import { createNewDocumentTab } from "../state";
 import { setActiveProject } from "../state";
 import { windowManager } from "../windowManager";
+import { openExternalSafely } from "../safeExternal";
 
 export function registerAppIpcHandlers() {
   ipcMain.on("open-external", (_event, url) => {
-    shell.openExternal(url);
+    openExternalSafely(url).catch(() => {});
   });
 
   ipcMain.handle("app:getUserDataPath", () => {
