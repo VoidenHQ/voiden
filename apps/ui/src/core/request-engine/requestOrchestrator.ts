@@ -6,7 +6,8 @@
  */
 
 import { Editor } from "@tiptap/core";
-import { sendRequestHybrid } from "./sendRequestHybrid";
+import { sendRequestHybrid, prepareSecureRequestState, type PreparedSecureRequest, type PrepareOptions } from "./sendRequestHybrid";
+import { getRuntimeVariablesMap } from "./getRequestFromJson";
 import type { RequestBuildHandler, ResponseProcessHandler, ResponseSection } from "@voiden/sdk/ui";
 import { requestLogger } from "@/core/lib/logger";
 import { useResponseStore } from "./stores/responseStore";
@@ -54,6 +55,21 @@ export class NotARequestError extends Error {
   }
 }
 
+export interface BuiltRequest {
+  /** The request object produced by the plugin handler chain */
+  request: any;
+  /** Section-scoped editor proxy whose getJSON() returns the expanded section */
+  handlerEditor: Editor;
+  resolvedSectionIndex?: number;
+  resolvedColorIndex?: number;
+  resolvedSectionLabel?: string;
+}
+
+export interface PreparedRequest extends PreparedSecureRequest {
+  /** Enabled and disabled capture rows of the section (runtime-variables block) */
+  captures: any[];
+}
+
 export interface RequestExecuteOptions {
   /** ProseMirror position of the request section to execute (for multi-request docs) */
   sectionPos?: number;
@@ -86,12 +102,19 @@ class RequestOrchestratorImpl implements RequestOrchestrator {
     this.responseSections.push(section);
   }
 
-  async executeRequest(editor: Editor, environment?: Record<string, string>, signal?: AbortSignal, options?: RequestExecuteOptions, onRequestBuilt?: () => void): Promise<any> {
-    requestLogger.info("Starting request execution");
+  /**
+   * Build a request through the plugin chain without sending it: resolves the
+   * section, expands linked/inherited blocks, runs every registered request
+   * handler and applies scenario env overrides. Throws NotARequestError when
+   * the section holds no request.
+   */
+  async buildRequest(editor: Editor, environment?: Record<string, string>, options?: RequestExecuteOptions & Pick<PrepareOptions, 'keepEnvVariables'>): Promise<BuiltRequest> {
     this.currentRequestOptions = options || {};
-    // Resolve only the executing file's ancestor .env files, including when no
-    // workspace environment has been selected.
-    if (options?.filePath && window.electron?.env?.forRequest) {
+    if (options?.keepEnvVariables) {
+      environment = undefined;
+    } else if (options?.filePath && window.electron?.env?.forRequest) {
+      // Resolve only the executing file's ancestor .env files, including when no
+      // workspace environment has been selected.
       environment = await window.electron.env.forRequest(options.filePath);
     }
 
@@ -291,6 +314,43 @@ class RequestOrchestratorImpl implements RequestOrchestrator {
       }
       throw new NotARequestError();
     }
+
+    return { request, handlerEditor, resolvedSectionIndex, resolvedColorIndex, resolvedSectionLabel };
+  }
+
+  /**
+   * Build a request and run the UI side of the send pipeline (Pre-processing,
+   * Request compilation and Pre-send hooks), returning the state that
+   * window.electron.request.sendSecure accepts. Nothing is sent, and no
+   * response handlers, history or runtime-variable capture run.
+   *
+   * For callers that send one request many times (the load-test plugin):
+   * prepare once, then call sendSecure repeatedly.
+   */
+  async prepareRequest(
+    editor: Editor,
+    environment?: Record<string, string>,
+    options?: RequestExecuteOptions & PrepareOptions,
+  ): Promise<PreparedRequest> {
+    const { request, handlerEditor } = await this.buildRequest(editor, environment, options);
+    // Capture rows of this section ({{$res.body.token}} → token), so callers that
+    // send repeatedly can evaluate them per response (see evaluateCaptures).
+    let captures: any[] = [];
+    try {
+      captures = (await getRuntimeVariablesMap(handlerEditor.getJSON() as any, undefined)) || [];
+    } catch (error) {
+      requestLogger.warn("Could not read capture rows:", error);
+    }
+    const prepared = await prepareSecureRequestState(request, handlerEditor, options?.filePath, {
+      keepProcessVariables: options?.keepProcessVariables,
+    });
+    return { ...prepared, captures };
+  }
+
+  async executeRequest(editor: Editor, environment?: Record<string, string>, signal?: AbortSignal, options?: RequestExecuteOptions, onRequestBuilt?: () => void): Promise<any> {
+    requestLogger.info("Starting request execution");
+    const { request, handlerEditor, resolvedSectionIndex, resolvedColorIndex, resolvedSectionLabel } =
+      await this.buildRequest(editor, environment, options);
 
     // Only now do we know this section is an actual request — let the caller
     // open the response panel. Deferred to here (instead of before building)

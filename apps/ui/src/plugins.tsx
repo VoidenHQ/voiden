@@ -78,7 +78,8 @@ import { voidenExtensions as coreVoidenExtensions } from "@/core/editors/voiden/
 import { registerCustomVariableHighlighter, type CustomVariableHighlighterRule } from "@/core/editors/voiden/extensions/environmentHighlighter";
 import { expandLinkedBlocksInDoc } from "@/core/editors/voiden/utils/expandLinkedBlocks";
 import { useResponseStore } from "@/core/request-engine/stores/responseStore";
-import { replaceProcessVariablesInText } from "@/core/request-engine/runtimeVariables";
+import { replaceProcessVariablesInText, applyProcessVariables, evaluateCaptures, loadProcessVariables } from "@/core/request-engine/runtimeVariables";
+import { listVoidFiles, listFileRequests, prepareRequestFromFile, resolveProjectPath } from "@/core/request-engine/requestCatalog";
 import { hookRegistry, PipelineStage } from "@/core/request-engine/pipeline";
 import { clearHelpRegistry } from "@/core/help/helpRegistry";
 export type VoidBuilderHelpers = {
@@ -732,7 +733,8 @@ if (typeof window !== 'undefined') {
     "@/core/request-engine/getRequestFromJson": { getTable, parseAuthNode, buildHeadersWithCookies, findNode, findNodes, createNewRequestObject, getRequest },
     "@/core/request-engine/stores/responseStore": { useResponseStore },
     "@/core/request-engine/requestOrchestrator": { requestOrchestrator },
-    "@/core/request-engine/runtimeVariables": { replaceProcessVariablesInText },
+    "@/core/request-engine/runtimeVariables": { replaceProcessVariablesInText, applyProcessVariables, evaluateCaptures, loadProcessVariables },
+    "@/core/request-engine/requestCatalog": { listVoidFiles, listFileRequests, prepareRequestFromFile, resolveProjectPath },
     "@/core/request-engine/pipeline": { hookRegistry, PipelineStage },
     "@/core/history/adapterRegistry": { historyAdapterRegistry },
     "@/core/stores/panelStore": { usePanelStore },
