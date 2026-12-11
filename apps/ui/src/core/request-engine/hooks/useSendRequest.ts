@@ -16,7 +16,9 @@ import { mapErrorToMessage } from "../utils/errorMessages";
 import { requestOrchestrator, NotARequestError } from "../requestOrchestrator";
 import { toast } from "@/core/components/ui/sonner";
 import { useVoidenEditorStore } from "@/core/editors/voiden/VoidenEditor";
-import { expandLinkedFilesInDoc } from "@/core/editors/voiden/utils/expandLinkedBlocks";
+import { expandLinkedBlocksInDoc, expandLinkedFilesInDoc } from "@/core/editors/voiden/utils/expandLinkedBlocks";
+import { dataRowContext, findDataBlockAttrs, loadDocumentDataRows, type DataRowContext } from "../dataRows";
+import { useDataRunStore } from "../stores/dataRunStore";
 import { UnresolvedVariablesError } from "../utils/collectUnresolvedVariables";
 import { getSectionLabelAndColorByIndex } from "@/core/editors/voiden/extensions/sectionIndicator";
 import {
@@ -233,15 +235,65 @@ export const useSendRestRequest = (_editor: Editor) => {
 
       const split = splitDocumentIntoSections(docForCounting);
       const executableSections = await getExecutableSectionIndices(split);
-      totalExecutable = executableSections.size;
+
+      // A data block runs every request once per row of its data file.
+      let dataRows: Awaited<ReturnType<typeof loadDocumentDataRows>> = null;
+      try {
+        let docForData: any = docForCounting;
+        if (!findDataBlockAttrs(docForData) && docForData.content?.some((n: any) => n.type === "linkedBlock")) {
+          docForData = await expandLinkedBlocksInDoc(docForData);
+        }
+        dataRows = await loadDocumentDataRows(docForData, activeDocument?.source ?? undefined);
+      } catch (err) {
+        toast.error("Could not read the data file", {
+          description: err instanceof Error ? err.message : String(err),
+          duration: 6000,
+          closeButton: true,
+        });
+        return;
+      }
+      const rowContexts: (DataRowContext | null)[] = dataRows
+        ? dataRows.map((_, i) => dataRowContext(dataRows!, i + 1))
+        : [null];
+      totalExecutable = executableSections.size * rowContexts.length;
 
       useResponseStore.getState().setLoading(true, tabId);
       if (tabId && totalExecutable > 0) {
         useResponseStore.getState().startBatchProgress(tabId, totalExecutable);
       }
+      if (tabId) {
+        if (dataRows) useDataRunStore.getState().start(tabId, dataRows.length);
+        else useDataRunStore.getState().clear(tabId);
+      }
 
+      // Each row's responses are kept for the response panel, which shows one
+      // row at a time; the response store only holds the latest row's.
+      const recordDataResult = (
+        dataRow: DataRowContext | null,
+        sectionIdx: number,
+        result: { ok: boolean; status?: number; error?: string },
+        failed?: { message: string; meta?: { sectionLabel?: string; sectionColorIndex?: number } },
+      ) => {
+        if (!tabId || !dataRow) return;
+        const label = getSectionLabelAndColorByIndex(editor.state.doc, sectionIdx)?.sectionLabel;
+        const stored = useResponseStore.getState().responses[tabId]?.[sectionIdx];
+        const response = failed
+          ? {
+              responseDoc: null,
+              responseMarkdown: null,
+              error: stored?.error ?? failed.message,
+              timestamp: Date.now(),
+              sectionLabel: failed.meta?.sectionLabel,
+              sectionColorIndex: failed.meta?.sectionColorIndex,
+            }
+          : stored ? { ...stored } : undefined;
+        useDataRunStore.getState().record(tabId, dataRow, { sectionIndex: sectionIdx, label, ...result }, response);
+      };
+
+      rows: for (const dataRow of rowContexts) {
+      if (tabId && dataRow) useDataRunStore.getState().beginRow(tabId, dataRow);
       for (let sectionIdx = split.startSection; sectionIdx < split.sectionCount; sectionIdx++) {
-        if (signal.aborted) break;
+        if (signal.aborted) break rows;
         // Re-set currentRequestTabId/SectionIndex before each section so the
         // response handler finds the right tab, and so a failure raised before
         // any response comes back (e.g. an unresolved-variable error, thrown
@@ -255,15 +307,21 @@ export const useSendRestRequest = (_editor: Editor) => {
             editor,
             activeEnv,
             signal,
-            { sectionIndex: sectionIdx, filePath: activeDocument?.source ?? undefined },
+            { sectionIndex: sectionIdx, filePath: activeDocument?.source ?? undefined, dataRow },
             onRequestBuilt
           );
-          if (signal.aborted) break;
+          if (signal.aborted) break rows;
+          const ok = isBatchResponseSuccess(response);
           if (tabId && executableSections.has(sectionIdx)) {
-            useResponseStore.getState().recordBatchRequestResult(tabId, isBatchResponseSuccess(response));
+            useResponseStore.getState().recordBatchRequestResult(tabId, ok);
           }
+          recordDataResult(dataRow, sectionIdx, {
+            ok,
+            status: typeof response?.statusCode === "number" ? response.statusCode : undefined,
+            error: typeof response?.error === "string" ? response.error : undefined,
+          });
         } catch (err) {
-          if ((err instanceof Error && err.name === "AbortError") || signal.aborted) break;
+          if ((err instanceof Error && err.name === "AbortError") || signal.aborted) break rows;
           if (err instanceof NotARequestError) {
             // Section has no request blocks (e.g. documentation-only) — skip
             // it silently, leave no entry in the response panel. If the pre-count
@@ -276,12 +334,14 @@ export const useSendRestRequest = (_editor: Editor) => {
           // The section's request-separator label/color, so the error card
           // shows the real request name instead of falling back to "Request N".
           const sectionMeta = getSectionLabelAndColorByIndex(editor.state.doc, sectionIdx);
+          const message = err instanceof Error ? err.message : String(err);
           if (err instanceof UnresolvedVariablesError) {
             // Record the error against *this* section (now correctly attributed,
             // see setCurrentRequestSectionIndex above) and move on — an
             // unresolved placeholder in one section shouldn't prevent every
             // later section in the file from running.
             handleSendError(err, sectionMeta);
+            recordDataResult(dataRow, sectionIdx, { ok: false, error: message }, { message, meta: sectionMeta });
             if (tabId && executableSections.has(sectionIdx)) {
               useResponseStore.getState().recordBatchRequestResult(tabId, false);
             }
@@ -290,10 +350,12 @@ export const useSendRestRequest = (_editor: Editor) => {
           // Continue to next section on individual failure
           console.warn(`[runAll] Section ${sectionIdx} failed:`, err);
           handleSendError(err, sectionMeta);
+          recordDataResult(dataRow, sectionIdx, { ok: false, error: message }, { message, meta: sectionMeta });
           if (tabId && executableSections.has(sectionIdx)) {
             useResponseStore.getState().recordBatchRequestResult(tabId, false);
           }
         }
+      }
       }
       queryClient.invalidateQueries({ queryKey: ["void-variable-keys"] });
       queryClient.invalidateQueries({ queryKey: ["void-variable-data"] });
@@ -305,6 +367,7 @@ export const useSendRestRequest = (_editor: Editor) => {
       if (tabId && totalExecutable > 0) {
         useResponseStore.getState().finishBatchProgress(tabId);
       }
+      if (tabId) useDataRunStore.getState().finish(tabId);
       if (useResponseStore.getState().isLoading) {
         useResponseStore.getState().setLoading(false);
       }

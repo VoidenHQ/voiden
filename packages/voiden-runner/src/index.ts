@@ -57,8 +57,8 @@ import {
 import { shouldSaveRuntimeVars, saveRuntimeVars } from './savedVariables.js'
 import type { RunResult, CliReportEntry } from './types.js'
 import { printRequestResult, printRunSummary, printIterationHeader } from './cliPrint.js'
-import type { IterationRow } from './iterationData.js'
-import { loadIterationData, summarizeIterations, type IterationSummary } from './iterationRun.js'
+import type { IterationRow } from '@voiden/executors'
+import { loadIterationData, planRunSteps, summarizeIterations, type IterationSummary } from './iterationRun.js'
 import type { RunEntry } from './types.js'
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -394,7 +394,7 @@ program
     memo.push(val)
     return memo
   }, [])
-  .option('--data <file>', 'Run every file once per row of a .csv, .json or .yaml data file, with that row\'s columns available as {{data.<column>}} variables')
+  .option('--data <file>', 'Run every file once per row of a .csv, .json or .yaml data file, with that row\'s columns available as {{data.<column>}} variables, in place of the files\' own data blocks')
   .option('--show-req', 'Print sent request headers and body for each request')
   .option('--show-res', 'Print response headers and body for each request')
   .option('--bail', 'Stop immediately on first failure and exit 1 (CI fast-fail)')
@@ -470,7 +470,8 @@ program
       process.exit(EXIT_USAGE_ERROR)
     }
 
-    // --data: every file runs once per row of the data file
+    // --data: every file runs once per row of the data file, in place of any
+    // `data` block the files have of their own.
     let iterationRows: IterationRow[] | undefined
     if (opts.data) {
       try {
@@ -481,6 +482,9 @@ program
       }
     }
     const iterationCount = iterationRows?.length ?? 1
+    // Without --data, a file with a `data` block runs once per row of its own data file.
+    const steps = await planRunSteps(resolvedFiles, iterationRows, process.cwd())
+    const perFileIterations = !iterationRows && steps.some(step => step.iteration !== undefined)
 
     // --stop-on-failure is a CI-friendly alias for --bail
     const stopOnFailure: boolean = opts.bail || opts.stopOnFailure
@@ -544,70 +548,65 @@ program
         ? new FileJar(process.cwd(), cliCookieKey(opts, process.cwd()))
         : undefined
 
-    // Collect results — every file once, or once per data row with --data.
-    // The row's values resolve as {{data.<column>}} and leave env untouched.
-    // Runtime variables carry over from one iteration to the next, as they
-    // do from file to file.
-    iterations: for (let iteration = 1; iteration <= iterationCount; iteration++) {
-      const row = iterationRows?.[iteration - 1]
-      // Results only carry an iteration number when there is a data file.
-      const rowNumber = row ? iteration : undefined
+    // Collect results — every file once, or once per data row (--data, or the
+    // file's own `data` block). The row's values resolve as {{data.<column>}}
+    // and leave env untouched. Runtime variables carry over from one
+    // iteration to the next, as they do from file to file.
+    for (let k = 0; k < steps.length; k++) {
+      const step = steps[k]
+      const { file, row, iteration } = step
+      const progress = `[${step.fileIndex + 1}/${resolvedFiles.length}]  ${basename(file)}`
+      const stopSpinner = opts.json ? () => {} : startSpinner(iteration ? `iteration ${iteration}/${step.iterationTotal}  ${progress}` : progress)
 
-      for (let i = 0; i < resolvedFiles.length; i++) {
-        const file = resolvedFiles[i]
-        const progress = `[${i + 1}/${resolvedFiles.length}]  ${basename(file)}`
-        const stopSpinner = opts.json ? () => {} : startSpinner(row ? `iteration ${iteration}/${iterationCount}  ${progress}` : progress)
-
-        try {
-          // --no-session: each file is fully isolated — no vars flow from one file to another.
-          // Session mode: all files share runtimeVars so captured vars chain across files.
-          const fileVars = opts.session ? runtimeVars : {}
-          const { results } = await runVoidFile(file, {
-            env,
-            data: row?.values,
-            verbose: opts.verbose,
-            runtimeVars: fileVars,
-            activePlugins,
-            projectRoot: process.cwd(),
-            network: {
-              insecure: opts.insecure,
-              proxy: opts.proxy,
-              noProxy: opts.noProxy,
-            },
-            cookieJar,
-          })
-          stopSpinner()
-          for (const { result } of results) {
-            if (!result.success) anyFailed = true
-            allResults.push({ file, iteration: rowNumber, result })
-          }
-        } catch (err: any) {
-          stopSpinner()
-          anyFailed = true
-          allResults.push({
-            file,
-            iteration: rowNumber,
-            result: {
-              protocol: 'unknown',
-              url: '',
-              success: false,
-              durationMs: 0,
-              error: err?.message || String(err),
-            },
-          })
+      try {
+        if (step.error) throw new Error(step.error)
+        // --no-session: each file is fully isolated — no vars flow from one file to another.
+        // Session mode: all files share runtimeVars so captured vars chain across files.
+        const fileVars = opts.session ? runtimeVars : {}
+        const { results } = await runVoidFile(file, {
+          env,
+          data: row?.values,
+          verbose: opts.verbose,
+          runtimeVars: fileVars,
+          activePlugins,
+          projectRoot: process.cwd(),
+          network: {
+            insecure: opts.insecure,
+            proxy: opts.proxy,
+            noProxy: opts.noProxy,
+          },
+          cookieJar,
+        })
+        stopSpinner()
+        for (const { result } of results) {
+          if (!result.success) anyFailed = true
+          allResults.push({ file, iteration, iterationTotal: step.iterationTotal, iterationName: row?.name, result })
         }
+      } catch (err: any) {
+        stopSpinner()
+        anyFailed = true
+        allResults.push({
+          file,
+          iteration,
+          iterationTotal: step.iterationTotal,
+          iterationName: row?.name,
+          result: {
+            protocol: 'unknown',
+            url: '',
+            success: false,
+            durationMs: 0,
+            error: err?.message || String(err),
+          },
+        })
+      }
 
-        // --bail / --stop-on-failure: halt immediately, let shell set -e propagate
-        if (stopOnFailure && anyFailed) {
-          const skippedIterations = iterationCount - iteration
-          console.log()
-          console.log(chalk.red(
-            `  ✗  Stopped on first failure — ${resolvedFiles.length - i - 1} file(s) skipped` +
-            (skippedIterations > 0 ? `, and ${skippedIterations} remaining iteration(s)` : ''),
-          ))
-          console.log(chalk.gray('     (exit code 1 — shell set -e will abort the parent script)'))
-          break iterations
-        }
+      // --bail / --stop-on-failure: halt immediately, let shell set -e propagate
+      if (stopOnFailure && anyFailed) {
+        const skipped = steps.length - k - 1
+        console.log()
+        console.log(chalk.red(`  ✗  Stopped on first failure — ${skipped} remaining run(s) skipped`))
+        console.log(chalk.gray('     (exit code 1 — shell set -e will abort the parent script)'))
+        break
       }
     }
 
@@ -628,7 +627,9 @@ program
       }
     }
 
-    const iterationSummary = iterationRows ? summarizeIterations(allResults) : undefined
+    const iterationSummary = iterationRows || perFileIterations
+      ? summarizeIterations(allResults, perFileIterations)
+      : undefined
 
     if (opts.json) {
       printRunSummaryJson(allResults, totalMs, activePlugins, iterationSummary)
@@ -636,8 +637,9 @@ program
       printRunHeader(resolvedFiles.length, activePlugins.length, iterationRows?.length)
       for (let i = 0; i < allResults.length; i++) {
         const { file, iteration, result } = allResults[i]
-        if (iteration !== undefined && iteration !== allResults[i - 1]?.iteration) {
-          printIterationHeader(iteration, iterationCount, iterationRows?.[iteration - 1]?.name)
+        const previous = allResults[i - 1]
+        if (iteration !== undefined && (iteration !== previous?.iteration || file !== previous?.file && perFileIterations)) {
+          printIterationHeader(iteration, allResults[i].iterationTotal ?? iterationCount, allResults[i].iterationName)
         }
         printRequestResult(result, file, i + 1, allResults.length, opts.showReq ?? false, opts.showRes ?? false, opts.verbose ?? false)
       }

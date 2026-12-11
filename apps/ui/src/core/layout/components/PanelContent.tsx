@@ -241,13 +241,15 @@ const RunAllButton = () => {
 
   if (!editor) return null;
 
-  // Check if document has multiple sections
+  // Check if document has multiple sections, or a data block (every request runs once per row)
   let hasMultipleSections = false;
+  let hasDataBlock = false;
   editor.state.doc.forEach((child: any) => {
     if (child.type.name === "request-separator") hasMultipleSections = true;
+    if (child.type.name === "data" && child.attrs?.source) hasDataBlock = true;
   });
 
-  if (!hasMultipleSections) return null;
+  if (!hasMultipleSections && !hasDataBlock) return null;
 
   return (
     <button

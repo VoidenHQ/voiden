@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from "zustand/middleware";
 import { useResponseRunsStore } from "./responseRunsStore";
+import { useDataRunStore } from "./dataRunStore";
 
 export type ResponseNodeType =
   | "response-body"
@@ -293,6 +294,7 @@ export const useResponseStore = create<ResponseStore>()(
       },
 
       clearResponse: (tabId) => set((state) => {
+        useDataRunStore.getState().clear(tabId);
         const newResponses = { ...state.responses };
         delete newResponses[tabId];
         const newBatch = { ...state.batchProgressByTab };
@@ -324,6 +326,8 @@ export const useResponseStore = create<ResponseStore>()(
         // Starting a fresh single-request run clears any stale batch summary for this tab.
         const newBatch = { ...state.batchProgressByTab };
         delete newBatch[tabId];
+        // ...and the last data run, whose rows the panel would show instead.
+        useDataRunStore.getState().clear(tabId);
         return {
           isLoading: true,
           currentRequestTabId: tabId,

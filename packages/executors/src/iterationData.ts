@@ -6,7 +6,8 @@
  * `{{data.<column>}}` placeholders and are never mixed into the environment.
  *
  * The rows follow the same rules as the Stitch plugin's data sources:
- * - a `name` (or `__name__`) column or key labels the row and is not a value;
+ * - a `name` (or `__name__`) column or key labels the row; `name` is also a
+ *   value (`{{data.name}}`), `__name__` is only the label;
  * - a JSON or YAML row with `"enabled": false` is skipped;
  * - a JSON or YAML row shaped `{ name, variables: { … } }` takes its values
  *   from `variables`.
@@ -15,16 +16,15 @@
  * in. JSON and YAML values that aren't strings are written as JSON (`42`,
  * `true`, `null`, `{"a":1}`), so they can be dropped straight into a JSON body.
  *
- * This module only works on text, with no file system or CLI dependencies, so
- * it can be shared with the app. The runner reads the data file in
- * iterationRun.ts.
+ * This module only works on text, with no file system or CLI dependencies.
+ * dataBlock.ts reads data files and finds a .void file's `data` block.
  */
 
 import YAML from 'yaml'
 
 /** One iteration's row of a data file. */
 export interface IterationRow {
-  /** The row's label, from its `name` or `__name__` column (or key). It is not one of `values`. */
+  /** The row's label, from its `name` or `__name__` column (or key). A `name` column is also one of `values`. */
   name?: string
   /** Column (CSV) or key (JSON, YAML) name → value, read as `{{data.<column>}}`. */
   values: Record<string, string>
@@ -112,7 +112,8 @@ export function parseYamlIterationData(content: string): IterationRow[] {
  * and lines whose values are all empty (spreadsheets often export those as
  * `,,`) are skipped, a leading byte order mark is ignored, and column names
  * are trimmed; values are kept exactly as written. The first column named
- * `name` (in any case) or `__name__` holds the row's label.
+ * `name` (in any case) or `__name__` holds the row's label; a `name` column
+ * stays a value as well.
  */
 export function parseCsvIterationData(content: string): IterationRow[] {
   const records = parseCsvRecords(stripBom(content))
@@ -146,7 +147,7 @@ export function parseCsvIterationData(content: string): IterationRow[] {
     const row: IterationRow = { values: {} }
     columns.forEach((column, index) => {
       if (index === nameColumn) setName(row, fields[index])
-      else row.values[column] = fields[index]
+      if (column !== '__name__') row.values[column] = fields[index]
     })
     return row
   })
@@ -170,7 +171,7 @@ function setName(row: IterationRow, label: unknown): void {
 }
 
 /** Keys of a flat JSON or YAML row that describe the row rather than hold a value. */
-const ROW_KEYS = new Set(['name', '__name__', 'enabled'])
+const ROW_KEYS = new Set(['__name__', 'enabled'])
 
 /** The rows of parsed JSON or YAML: a non-empty array of objects. */
 function objectRows(parsed: unknown): IterationRow[] {

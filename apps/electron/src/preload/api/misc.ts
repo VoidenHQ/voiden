@@ -33,6 +33,15 @@ export const pathApi = {
     ipcRenderer.invoke("path:findProjectRoot", filePath),
 };
 
+export const dataBlockApi = {
+  /**
+   * Reads a data block's file (.csv, .json, .yaml) with the runner's parser.
+   * `source` is relative to the project that owns `voidFilePath`; `offset` and `limit` pick the rows returned.
+   */
+  load: (voidFilePath: string | undefined, source: string, limit?: number, offset?: number) =>
+    ipcRenderer.invoke("data-block:load", voidFilePath, source, limit, offset),
+};
+
 export const clientCertificatesApi = {
   /** Profiles in the active project's .voiden/certificates.yaml. */
   list: () => ipcRenderer.invoke("client-certificates:list"),

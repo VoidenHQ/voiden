@@ -97,3 +97,24 @@ export {
   toScriptResponse,
   executeScriptRequest,
 } from './scriptRequest.js'
+
+export type { IterationRow, IterationDataFormat } from './iterationData.js'
+export {
+  iterationDataFormat,
+  parseIterationData,
+  parseCsvIterationData,
+  parseJsonIterationData,
+  parseYamlIterationData,
+  resolveDataVariables,
+} from './iterationData.js'
+export type { DataBlockAttrs, DataRowContext } from './dataBlock.js'
+export {
+  DATA_BLOCK_TYPE,
+  findDataBlock,
+  resolveDataSourcePath,
+  loadIterationData,
+  loadIterationDataAsync,
+  dataColumns,
+  previewRowIndex,
+  dataRowContext,
+} from './dataBlock.js'

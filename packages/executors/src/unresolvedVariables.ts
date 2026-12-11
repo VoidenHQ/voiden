@@ -35,8 +35,9 @@ function findUnresolvedInText(text: string): string[] {
 }
 
 export function formatUnresolvedVariablesError(unresolved: string[]): string {
-  const envVars = unresolved.filter((name) => !name.startsWith('process.'));
+  const envVars = unresolved.filter((name) => !name.startsWith('process.') && !name.startsWith('data.'));
   const processVars = unresolved.filter((name) => name.startsWith('process.'));
+  const dataVars = unresolved.filter((name) => name.startsWith('data.'));
   const parts: string[] = [];
 
   if (envVars.length > 0) {
@@ -50,6 +51,13 @@ export function formatUnresolvedVariablesError(unresolved: string[]): string {
     const list = processVars.map((name) => `\`${name}\``).join(', ');
     parts.push(
       `Cannot send request: unresolved runtime variable(s): ${list}. Capture them in a prior request, set them in .voiden/.process.env.json, or fix the spelling.`,
+    );
+  }
+
+  if (dataVars.length > 0) {
+    const list = dataVars.map((name) => `\`${name}\``).join(', ');
+    parts.push(
+      `Cannot send request: unresolved data column(s): ${list}. Attach a data file in a data block that has these columns, or fix the spelling.`,
     );
   }
 

@@ -59,13 +59,13 @@ describe('parseCsvIterationData', () => {
     expect(parseCsvIterationData('size\n5"10\n')).toEqual([{ values: { size: '5"10' } }])
   })
 
-  it('reads a name column as the row label rather than a value', () => {
+  it('reads a name column as the row label and keeps it as a value', () => {
     expect(parseCsvIterationData('name,email\nAda, ada@example.com\n , anon@example.com\n')).toEqual([
-      { name: 'Ada', values: { email: ' ada@example.com' } },
-      { values: { email: ' anon@example.com' } },
+      { name: 'Ada', values: { name: 'Ada', email: ' ada@example.com' } },
+      { values: { name: ' ', email: ' anon@example.com' } },
     ])
     expect(parseCsvIterationData('email,Name\nada@example.com,Ada\n')).toEqual([
-      { name: 'Ada', values: { email: 'ada@example.com' } },
+      { name: 'Ada', values: { email: 'ada@example.com', Name: 'Ada' } },
     ])
     expect(parseCsvIterationData('__name__,email\nAda,ada@example.com\n')).toEqual([
       { name: 'Ada', values: { email: 'ada@example.com' } },
@@ -73,7 +73,7 @@ describe('parseCsvIterationData', () => {
   })
 
   it('labels the row from the first name column only', () => {
-    expect(parseCsvIterationData('name,__name__\nAda,x\n')).toEqual([{ name: 'Ada', values: { __name__: 'x' } }])
+    expect(parseCsvIterationData('name,__name__\nAda,x\n')).toEqual([{ name: 'Ada', values: { name: 'Ada' } }])
   })
 
   it('rejects an empty file', () => {
@@ -122,11 +122,11 @@ describe('parseJsonIterationData', () => {
     ])
   })
 
-  it('reads name or __name__ as the row label rather than a value', () => {
+  it('reads name or __name__ as the row label, keeping name as a value', () => {
     expect(parseJsonIterationData('[{"name":"Ada","email":"ada@example.com"},{"__name__":"Grace","email":"grace@example.com"},{"name":7}]')).toEqual([
-      { name: 'Ada', values: { email: 'ada@example.com' } },
+      { name: 'Ada', values: { name: 'Ada', email: 'ada@example.com' } },
       { name: 'Grace', values: { email: 'grace@example.com' } },
-      { name: '7', values: {} },
+      { name: '7', values: { name: '7' } },
     ])
   })
 
@@ -182,7 +182,7 @@ describe('parseYamlIterationData', () => {
       '',
     ].join('\n')
     expect(parseYamlIterationData(yaml)).toEqual([
-      { name: 'Ada', values: { email: 'ada@example.com', id: '1' } },
+      { name: 'Ada', values: { name: 'Ada', email: 'ada@example.com', id: '1' } },
       { name: 'Linus', values: { email: 'linus@example.com', admin: 'true' } },
     ])
   })

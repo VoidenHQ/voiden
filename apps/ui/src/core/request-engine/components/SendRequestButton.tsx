@@ -63,6 +63,8 @@ export function SendRequestButton() {
   if (editor) {
     editor.state.doc.forEach((child: any) => {
       if (child.type.name === "request-separator") hasMultipleSections = true;
+      // A data block runs every request once per row, so Run All applies to a single request too.
+      if (child.type.name === "data" && child.attrs?.source) hasMultipleSections = true;
     });
   }
 

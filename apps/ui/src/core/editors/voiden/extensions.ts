@@ -10,6 +10,7 @@ import { CustomTableRow } from "./nodes/CustomTableRow";
 import TableCell from "@tiptap/extension-table-cell";
 import { CustomCodeBlock } from "./nodes/CustomCodeBlock";
 import { VariableCapture } from "./nodes/VariableCapture";
+import { DataBlock } from "./nodes/DataBlock";
 import { CustomPlaceholder } from "./extensions/CustomPlaceholder";
 import { AnyExtension, Extension, InputRule, PasteRule } from "@tiptap/core";
 import Dropcursor from "@tiptap/extension-dropcursor";
@@ -369,6 +370,7 @@ export const voidenExtensions: AnyExtension[] = [
   SeamlessNavigation,
   VimDocumentMode, // Vim keybindings; does nothing until Settings > Editor > Vim mode is on
   VariableCapture,
+  DataBlock,
   RequestSeparatorNode,
   MissingPluginBlock,
   BlockMultiSelect,

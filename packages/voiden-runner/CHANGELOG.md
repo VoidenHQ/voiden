@@ -6,6 +6,19 @@ versioned and released independently of the Voiden desktop app.
 ## Unreleased
 
 ### Added
+- `run` reads a `.void` file's `data` block: the file runs once per row of the attached `.csv`,
+  `.json` or `.yaml` file, with no flag needed, the same as Run All in the app. Files without a
+  data block run once. `--data <file>` now replaces the files' own data blocks for that run. A data
+  block whose file is missing or invalid is reported as a failed run of that file
+  ([#656](https://github.com/VoidenHQ/voiden/issues/656)).
+- `planRunSteps` and `readFileDataRows` are exported from the library entry point, and
+  `summarizeIterations` takes a `perFile` flag to count each file's rows separately.
+
+### Changed
+- The data file parser moved to `@voiden/executors`, so the app and the runner share it. The
+  runner still re-exports it.
+- A data file's `name` column is now also a value (`{{data.name}}`), not only the row's label.
+  Use `__name__` for a label that isn't sent.
 - `run --data <file>`: data-driven runs. Every file runs once per row of a `.csv` (header row plus
   one line per iteration), `.json` or `.yaml` (list of objects) data file, with the row's columns
   available as `{{data.<column>}}`. Row values are kept apart from the environment, so `--env`,

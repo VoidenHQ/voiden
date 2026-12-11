@@ -547,9 +547,10 @@ const exposedHelpers: Record<string, PluginHelpers> = {};
 
 // Global registry for linkable node types (for external file linking)
 // Core node types that are always linkable (not owned by any plugin)
-const coreLinkableNodeTypes = ['runtime-variables', 'paragraph', 'heading', 'codeBlock', 'blockquote'];
+const coreLinkableNodeTypes = ['runtime-variables', 'data', 'paragraph', 'heading', 'codeBlock', 'blockquote'];
 const coreNodeDisplayNames: Record<string, string> = {
   'runtime-variables': 'Runtime Variables',
+  data: 'Data',
   paragraph: 'Paragraph',
   heading: 'Heading',
   codeBlock: 'Code Block',
@@ -645,6 +646,11 @@ const coreBlockOutlineMeta: Record<string, BlockOutlineMeta> = {
     label: "Runtime Variables",
     icon: "Variable",
     docsUrl: "https://docs.voiden.md/docs/core-features-section/variables/runtime-variables",
+  },
+  data: {
+    label: "Data",
+    icon: "Table",
+    getPreview: (attrs) => (typeof attrs.source === "string" ? attrs.source : undefined),
   },
 };
 

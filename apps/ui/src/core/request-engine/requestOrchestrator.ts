@@ -14,6 +14,7 @@ import { useResponseStore } from "./stores/responseStore";
 import { getFirstSectionLabel } from "@/core/editors/voiden/extensions/sectionIndicator";
 import { expandLinkedBlocksInDoc, expandLinkedFilesInDoc } from "@/core/editors/voiden/utils/expandLinkedBlocks";
 import { injectInheritedBlocks } from "./utils/injectInheritedBlocks";
+import { findDataBlockAttrs, loadPreviewDataRow, resolveDataVariables, type DataRowContext } from "./dataRows";
 
 interface RequestOrchestrator {
   /** Registered request build handlers from plugins */
@@ -77,6 +78,63 @@ export interface RequestExecuteOptions {
   sectionIndex?: number;
   /** Absolute path of the .void file being executed — used to resolve inherited configs */
   filePath?: string;
+  /**
+   * The data row to resolve `{{data.<column>}}` with. Leave it out to use the
+   * file's data block preview row (a single Send); pass null to run without
+   * one. Run All passes each row in turn.
+   */
+  dataRow?: DataRowContext | null;
+}
+
+/** Applies `substitute` to every string field of a built request that can hold a `{{...}}` placeholder. */
+function substituteRequestStrings(request: any, substitute: (text: string) => string): void {
+  if (typeof request.url === 'string') request.url = substitute(request.url);
+  if (typeof request.body === 'string') request.body = substitute(request.body);
+  if (Array.isArray(request.headers)) {
+    request.headers = request.headers.map((h: any) => ({ ...h, value: substitute(String(h.value ?? '')) }));
+  }
+  if (Array.isArray(request.params)) {
+    request.params = request.params.map((p: any) => ({ ...p, value: substitute(String(p.value ?? '')) }));
+  }
+  if (Array.isArray(request.path_params)) {
+    request.path_params = request.path_params.map((p: any) => ({ ...p, value: substitute(String(p.value ?? '')) }));
+  }
+  // Binary file path (restFile / fileLink) — file path can be a {{VAR}} reference
+  if (typeof request.binary === 'string') {
+    request.binary = substitute(request.binary);
+  } else if (Array.isArray(request.binary)) {
+    request.binary = request.binary.map((b: any) => typeof b === 'string' ? substitute(b) : b);
+  }
+  // Multipart body params — substitute values for both text and file entries
+  if (Array.isArray(request.body_params)) {
+    request.body_params = request.body_params.map((p: any) => ({
+      ...p,
+      value: typeof p.value === 'string' ? substitute(p.value) : p.value,
+    }));
+  }
+}
+
+/** Applies `substitute` to every string inside a plain object or array. */
+function substituteDeep(value: any, substitute: (text: string) => string): any {
+  if (typeof value === 'string') return substitute(value);
+  if (Array.isArray(value)) return value.map((v) => substituteDeep(v, substitute));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, substituteDeep(v, substitute)]));
+  }
+  return value;
+}
+
+/**
+ * The data row a single Send uses: the preview row of the file's data block.
+ * The block applies to the whole file, so it is looked up in the full
+ * document (with linked blocks expanded), not just the request's section.
+ */
+async function previewDataRowFor(editor: Editor, filePath: string | undefined): Promise<DataRowContext | null> {
+  let doc: any = editor.getJSON();
+  if (!findDataBlockAttrs(doc) && doc.content?.some((n: any) => n.type === "linkedBlock")) {
+    doc = await expandLinkedBlocksInDoc(doc);
+  }
+  return loadPreviewDataRow(doc, filePath);
 }
 
 class RequestOrchestratorImpl implements RequestOrchestrator {
@@ -262,35 +320,26 @@ class RequestOrchestratorImpl implements RequestOrchestrator {
     // active environment is selected in the UI.
     if (request?.__envOverride && Object.keys(request.__envOverride).length > 0) {
       const env: Record<string, string> = request.__envOverride;
-      const substitute = (text: string): string =>
+      substituteRequestStrings(request, (text: string): string =>
         text.replace(/\{\{([^}]+)\}\}/g, (match, varName) => {
           const key = varName.trim();
           return Object.prototype.hasOwnProperty.call(env, key) ? env[key] : match;
-        });
-      if (typeof request.url === 'string') request.url = substitute(request.url);
-      if (typeof request.body === 'string') request.body = substitute(request.body);
-      if (Array.isArray(request.headers)) {
-        request.headers = request.headers.map((h: any) => ({ ...h, value: substitute(String(h.value ?? '')) }));
-      }
-      if (Array.isArray(request.params)) {
-        request.params = request.params.map((p: any) => ({ ...p, value: substitute(String(p.value ?? '')) }));
-      }
-      if (Array.isArray(request.path_params)) {
-        request.path_params = request.path_params.map((p: any) => ({ ...p, value: substitute(String(p.value ?? '')) }));
-      }
-      // Binary file path (restFile / fileLink) — file path can be a {{VAR}} reference
-      if (typeof request.binary === 'string') {
-        request.binary = substitute(request.binary);
-      } else if (Array.isArray(request.binary)) {
-        request.binary = request.binary.map((b: any) => typeof b === 'string' ? substitute(b) : b);
-      }
-      // Multipart body params — substitute values for both text and file entries
-      if (Array.isArray(request.body_params)) {
-        request.body_params = request.body_params.map((p: any) => ({
-          ...p,
-          value: typeof p.value === 'string' ? substitute(p.value) : p.value,
         }));
-      }
+    }
+
+    // {{data.<column>}} from the file's data block: the row Run All passes,
+    // or the block's preview row for a single Send. A column the row doesn't
+    // have stays as written and is blocked as unresolved before sending.
+    const dataRow = request?.url
+      ? (options?.dataRow !== undefined ? options.dataRow : await previewDataRowFor(editor, options?.filePath))
+      : null;
+    if (dataRow) {
+      const substituteData = (text: string) => resolveDataVariables(text, dataRow.row);
+      substituteRequestStrings(request, substituteData);
+      // Auth settings are resolved later (sendRequestHybrid), against the environment only.
+      if (request.auth) request.auth = substituteDeep(request.auth, substituteData);
+      // Kept on the request for plugins, e.g. voiden.iteration in scripts.
+      request.__dataRow = { index: dataRow.index, total: dataRow.total, name: dataRow.name, row: dataRow.row };
     }
 
     // No registered plugin recognized a request-shaped block in this section
@@ -364,6 +413,11 @@ class RequestOrchestratorImpl implements RequestOrchestrator {
 
     if (!response) {
       throw new Error("No response received from request pipeline");
+    }
+
+    if (request.__dataRow) {
+      const { index, total, name } = request.__dataRow;
+      (response as any).__dataRow = { index, total, name };
     }
 
     // Attach section info so response handlers can link back to the originating section

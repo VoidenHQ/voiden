@@ -30,6 +30,7 @@ import { reconcileCliInstall } from "./main/cliInstaller";
 import { registerSkillsIpcHandlers } from "./main/ipc/skills";
 import { registerMcpIpcHandlers } from "./main/ipc/mcp";
 import { registerPathIpcHandlers } from "./main/ipc/path";
+import { registerDataBlockIpcHandlers } from "./main/ipc/dataBlock";
 import { registerPythonScriptIpcHandler } from "./main/ipc/pythonScript";
 import { registerNodeScriptIpcHandler } from "./main/ipc/nodeScript";
 import { registerCoreExtensionsIpcHandlers, watchBundledPluginsForDevReload, seedBundledPluginsToCache } from "./main/ipc/coreExtensions";
@@ -203,6 +204,7 @@ app.on("ready", async () => {
   registerSkillsIpcHandlers();
   registerMcpIpcHandlers();
   registerPathIpcHandlers();
+  registerDataBlockIpcHandlers();
   registerPythonScriptIpcHandler();
   registerNodeScriptIpcHandler();
   registerCoreExtensionsIpcHandlers();

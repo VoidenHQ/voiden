@@ -111,7 +111,7 @@ Options:
                              in it together
   --data <file>             Run every file once per row of a .csv, .json or .yaml data
                              file, with that row's columns available as {{data.<column>}}
-                             variables
+                             variables (replaces the files' own data blocks)
   --show-req                Print sent request headers and body for each request
   --show-res                Print response headers and body for each request
   --bail                    Stop immediately on the first failure and exit 1
@@ -129,10 +129,12 @@ voiden run ./ --data users.csv
 voiden run ./ --show-req --show-res
 ```
 
-`--data` works the same way as `voiden-runner run --data` (same parser, same output): the files run
-once per row, results are grouped under `Iteration n/N` headings, the summary counts passed and
-failed iterations, and `--json` adds an `iteration` field to each entry. See [Data-driven
-runs](../packages/voiden-runner/README.md#data-driven-runs) for the CSV, JSON and YAML formats.
+A file with a `data` block runs once per row of its data file, with no flag needed, the same as
+Run All in the app. `--data` replaces every file's own data block for that run. Both work the same
+way as in `voiden-runner run` (same parser, same output): results are grouped under `Iteration n/N`
+headings, the summary counts passed and failed iterations, and `--json` adds an `iteration` field
+to each entry. See [Data-driven runs](../packages/voiden-runner/README.md#data-driven-runs) for the
+CSV, JSON and YAML formats.
 
 Non-`--json` output is byte-for-byte the same formatting `voiden-runner run` produces — status
 line, method/URL/timing, and (with `--show-req`/`--show-res`) full headers and body — both CLIs

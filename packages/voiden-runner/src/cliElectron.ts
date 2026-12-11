@@ -31,7 +31,7 @@ import { readFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { applyProcessVarsToState, resolveProcessVarValue } from './runtimeVars.js'
 import { createCliDispatcher, ensureUndiciAgent, type CliNetworkOptions } from './dispatcher.js'
-import { resolveDataVariables } from './iterationData.js'
+import { resolveDataVariables } from '@voiden/executors'
 
 /**
  * Replace {{data.<column>}} placeholders from the current data row, when the

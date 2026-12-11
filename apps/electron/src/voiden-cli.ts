@@ -72,6 +72,7 @@ import {
   loadEnabledPlugins,
   loadEnvFile,
   loadIterationData,
+  planRunSteps,
   summarizeIterations,
   printRequestResult,
   printRunSummary,
@@ -171,7 +172,7 @@ program
   )
   .option('-e, --env <path>', 'Path to a .env or .yaml file for variable substitution')
   .option('--environment <name>', 'Scope --env to one named environment in a multi-environment YAML file (e.g. "dev") instead of merging every environment in it together')
-  .option('--data <file>', 'Run every file once per row of a .csv, .json or .yaml data file, with that row\'s columns available as {{data.<column>}} variables')
+  .option('--data <file>', 'Run every file once per row of a .csv, .json or .yaml data file, with that row\'s columns available as {{data.<column>}} variables, in place of the files\' own data blocks')
   .option('--show-req', 'Print sent request headers and body for each request')
   .option('--show-res', 'Print response headers and body for each request')
   .option('--bail', 'Stop immediately on the first failure and exit 1')
@@ -197,7 +198,8 @@ program
     }
 
     // --data: every file runs once per row, with the row's columns available
-    // as {{data.<column>}} — same as `voiden-runner run --data`.
+    // as {{data.<column>}} — same as `voiden-runner run --data`. Without it,
+    // a file with a `data` block runs once per row of its own data file.
     let iterationRows: IterationRow[] | undefined
     if (opts.data) {
       try {
@@ -207,7 +209,8 @@ program
         process.exit(2)
       }
     }
-    const iterationCount = iterationRows?.length ?? 1
+    const steps = await planRunSteps(files, iterationRows, process.cwd())
+    const perFileIterations = !iterationRows && steps.some((step) => step.iteration !== undefined)
 
     const activePlugins = await loadEnabledPlugins()
     const runtimeVars: Record<string, any> = {}
@@ -218,17 +221,14 @@ program
     const allResults: RunEntry[] = []
     const runStart = Date.now()
 
-    outer: for (let iteration = 1; iteration <= iterationCount; iteration++) {
-      const row = iterationRows?.[iteration - 1]
-      // Results only carry an iteration number when there is a data file.
-      const rowNumber = row ? iteration : undefined
-      for (const file of files) {
-        const { results } = await runVoidFile(file, { env, data: row?.values, runtimeVars, activePlugins })
-        for (const { label, result } of results) {
-          summary.push({ file, iteration: rowNumber, label, success: result.success, error: result.error })
-          allResults.push({ file, iteration: rowNumber, result })
-          if (!result.success && opts.bail) break outer
-        }
+    outer: for (const { file, row, iteration, iterationTotal, error } of steps) {
+      const results = error
+        ? [{ label: undefined, result: { protocol: 'unknown', url: '', success: false, durationMs: 0, error } }]
+        : (await runVoidFile(file, { env, data: row?.values, runtimeVars, activePlugins, projectRoot: process.cwd() })).results
+      for (const { label, result } of results) {
+        summary.push({ file, iteration, label, success: result.success, error: result.error })
+        allResults.push({ file, iteration, iterationTotal, iterationName: row?.name, result })
+        if (!result.success && opts.bail) break outer
       }
     }
 
@@ -236,13 +236,18 @@ program
     if (opts.json) {
       console.log(JSON.stringify(summary, null, 2))
     } else {
-      allResults.forEach(({ file, iteration, result }, i) => {
-        if (iteration !== undefined && iteration !== allResults[i - 1]?.iteration) {
-          printIterationHeader(iteration, iterationCount, iterationRows?.[iteration - 1]?.name)
+      allResults.forEach(({ file, iteration, iterationTotal, iterationName, result }, i) => {
+        const previous = allResults[i - 1]
+        if (iteration !== undefined && (iteration !== previous?.iteration || (perFileIterations && file !== previous?.file))) {
+          printIterationHeader(iteration, iterationTotal ?? 1, iterationName)
         }
         printRequestResult(result, file, i + 1, allResults.length, opts.showReq ?? false, opts.showRes ?? false, false)
       })
-      printRunSummary(allResults, Date.now() - runStart, iterationRows ? summarizeIterations(allResults) : undefined)
+      printRunSummary(
+        allResults,
+        Date.now() - runStart,
+        iterationRows || perFileIterations ? summarizeIterations(allResults, perFileIterations) : undefined,
+      )
     }
     process.exit(failed > 0 ? 1 : 0)
   })

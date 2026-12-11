@@ -329,16 +329,36 @@ in `get-profile.void`.
 
 ## Data-driven runs
 
-A data-driven run goes through the files once per row of a data file: every
-`.void` file runs for row 1, then every file runs again for row 2, and so on.
-Each row's columns are read as `{{data.<column>}}` in URLs, headers, query
-params, bodies and auth.
+A data-driven run repeats requests once per row of a data file (`.csv`,
+`.json` or `.yaml`). Each row's columns are read as `{{data.<column>}}` in
+URLs, headers, query params, bodies and auth.
 
-`--data <file>` sets the data file from the command line, for example to run
-the same files against a staging data set in CI. It is meant as an override:
-a `data` block that keeps the data in the `.void` file itself is planned
-([#656](https://github.com/VoidenHQ/voiden/issues/656)), and `--data` will
-replace a file's own data block for that run.
+### The `data` block
+
+The usual way is a `data` block in the `.void` file (type `/data` in the app
+and attach the file with `@`). `run` picks it up with no extra flag: every
+request in that file runs once per row, row by row, the same as **Run All** in
+the app. Files without a data block run once.
+
+```void
+---
+type: data
+attrs:
+  uid: …
+  source: data/users.csv   # relative to the project root (the directory you run from)
+  previewRow: 1            # the row a single Send uses in the app
+---
+```
+
+```bash
+voiden-runner run ./tests/ --env .env.ci
+```
+
+### `--data` as an override
+
+`--data <file>` replaces every file's own data block for that run, for example
+to run the same files against a staging data set in CI. Every `.void` file
+runs for row 1, then every file runs again for row 2, and so on.
 
 ```bash
 voiden-runner run login.void get-profile.void --env .env.ci --data users.csv
@@ -365,8 +385,8 @@ values are all empty, are skipped. Every row must have as many values as the
 header has columns.
 
 A column called `name` (in any letter case) or `__name__` labels the row in
-the output instead of being a value, so the rows above provide
-`{{data.username}}` and `{{data.password}}`.
+the output. A `name` column is still a value too (`{{data.name}}`), while
+`__name__` is only a label, for when the label shouldn't be sent.
 
 ### JSON
 
@@ -380,7 +400,8 @@ An array with one object per iteration:
 ]
 ```
 
-- `name` (or `__name__`) labels the row, as in CSV.
+- `name` (or `__name__`) labels the row, as in CSV; `name` is also a value
+  unless the row keeps its values under `variables`.
 - A row shaped `{ "name", "variables": { … } }` takes its values from
   `variables`.
 - A row with `"enabled": false` is skipped.

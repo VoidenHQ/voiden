@@ -46,5 +46,9 @@ export interface RunEntry {
   file: string
   /** 1-based row of the `--data` file the request ran with. Absent when the run had no data file. */
   iteration?: number
+  /** How many rows the iteration's data has. Only used for printing. */
+  iterationTotal?: number
+  /** The row's label, from its `name` column. Only used for printing. */
+  iterationName?: string
   result: RunResult
 }
