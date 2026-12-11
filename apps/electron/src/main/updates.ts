@@ -12,6 +12,8 @@ import { flushRendererUnsavedForPaths } from "./fileSystem";
 import { approveQuit } from "./unsavedGuard";
 import { markRestoreWindowsOnRelaunch } from "./launchRestore";
 import { installCode } from "./extension/installCode";
+import { createHash } from "node:crypto";
+import { expectedPackageSha256, isAllowedUpdateHost } from "./updateIntegrity";
 
 // ---------- Updater logger ----------
 
@@ -334,7 +336,8 @@ function detectLinuxPackageType(): "deb" | "rpm" | "appimage" {
   return "rpm";
 }
 
-function downloadAndInstallPackage(url: string, type: "deb" | "rpm" | "appimage", maxRedirects = 5) {
+/** Exported for tests. */
+export function downloadAndInstallPackage(url: string, type: "deb" | "rpm" | "appimage", version: string, maxRedirects = 5) {
   if (isUpdateInProgress()) {
     showToast("info", "Update In Progress", "An update is already in progress. Please wait for it to complete.");
     return;
@@ -386,6 +389,10 @@ function downloadAndInstallPackage(url: string, type: "deb" | "rpm" | "appimage"
       failDownload("Update Download Failed", "Refused to download the update over a connection that is not HTTPS.");
       return;
     }
+    if (!isAllowedUpdateHost(target.hostname)) {
+      failDownload("Update Download Failed", `Refused to download the update from ${target.hostname}.`);
+      return;
+    }
     https
       .get(target, requestOptions, (response) => {
         // Handle redirects
@@ -407,12 +414,14 @@ function downloadAndInstallPackage(url: string, type: "deb" | "rpm" | "appimage"
         }
 
         const totalBytes = parseInt(response.headers['content-length'] || '0', 10);
+        const hash = createHash("sha256");
         let downloadedBytes = 0;
         let lastTime = Date.now();
         let lastBytes = 0;
         let bytesPerSecond = 0;
 
         response.on('data', (chunk) => {
+          hash.update(chunk);
           downloadedBytes += chunk.length;
 
           const now = Date.now();
@@ -438,6 +447,13 @@ function downloadAndInstallPackage(url: string, type: "deb" | "rpm" | "appimage"
         response.pipe(file);
         file.on("finish", () => {
           file.close(() => {
+            if (hash.digest("hex") !== expectedSha256) {
+              failDownload(
+                "Update Verification Failed",
+                "The downloaded update does not match the published release, so it was not installed. Download it from voiden.md instead.",
+              );
+              return;
+            }
             setUpdateState(UpdateState.INSTALLING);
             installPackage(tmpPath, type);
           });
@@ -449,7 +465,20 @@ function downloadAndInstallPackage(url: string, type: "deb" | "rpm" | "appimage"
   }
 
   file.on("error", (err) => failDownload("Update Download Failed", err.message));
-  doDownload(url);
+
+  // Know the checksum before downloading: the package is installed as root.
+  let expectedSha256 = "";
+  expectedPackageSha256(version, url, requestOptions.headers["User-Agent"])
+    .then((sha) => {
+      expectedSha256 = sha;
+      doDownload(url);
+    })
+    .catch((err) => {
+      failDownload(
+        "Update Verification Failed",
+        `Could not find the published checksum for this update (${err?.message ?? err}), so it was not downloaded. Download it from voiden.md instead.`,
+      );
+    });
 }
 
 function installPackage(filePath: string, type: "deb" | "rpm" | "appimage") {
@@ -592,7 +621,7 @@ function checkForLinuxUpdate(currentVersion: string, channel: "stable" | "early-
               })
               .then((result) => {
                 if (result.response === 0) {
-                  downloadAndInstallPackage(downloadUrl, packageType);
+                  downloadAndInstallPackage(downloadUrl, packageType, latestVersion);
                 }
               });
           }
@@ -949,7 +978,7 @@ export function registerUpdateIpcHandlers() {
                 })
                 .then((response) => {
                   if (response.response === 0) {
-                    downloadAndInstallPackage(downloadUrl, packageType);
+                    downloadAndInstallPackage(downloadUrl, packageType, result.version);
                   }
                 });
             } catch (err) {

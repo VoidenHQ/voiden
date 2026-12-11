@@ -1,10 +1,48 @@
-import type { ConfigEnv, UserConfig } from "vite";
+import type { ConfigEnv, Plugin, UserConfig } from "vite";
+import { createHash } from "node:crypto";
 import { defineConfig } from "vite";
 import { pluginExposeRenderer } from "./vite.base.config";
 import path from "path";
 import autoprefixer from "autoprefixer";
 import tailwindcss from "tailwindcss";
 import { nodePolyfills } from "vite-plugin-node-polyfills";
+
+/**
+ * Content-Security-Policy for the packaged app, as a <meta> tag in index.html.
+ * Build only: the dev server injects inline scripts for hot reload.
+ * Scripts may come from the app, blob: (plugins load that way) and the
+ * page's own inline scripts by hash, so injected <script> tags and remote
+ * scripts don't run. 'unsafe-eval' stays: user scripts run in blob workers
+ * through new Function. Requests go to any host, as an API client must.
+ */
+function contentSecurityPolicy(): Plugin {
+  return {
+    name: "voiden-csp",
+    apply: "build",
+    transformIndexHtml: {
+      order: "post",
+      handler(html) {
+        const hashes = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)]
+          .map(([, body]) => `'sha256-${createHash("sha256").update(body).digest("base64")}'`);
+        const policy = [
+          "default-src 'self'",
+          `script-src 'self' blob: 'unsafe-eval' 'wasm-unsafe-eval' ${hashes.join(" ")}`.trim(),
+          "worker-src 'self' blob:",
+          "style-src 'self' 'unsafe-inline'",
+          "img-src * data: blob:",
+          "media-src * data: blob:",
+          "font-src 'self' data:",
+          "connect-src * data: blob: ws: wss:",
+          "object-src 'none'",
+          "frame-src 'none'",
+          "base-uri 'self'",
+          "form-action 'none'",
+        ].join("; ");
+        return html.replace("<head>", `<head>\n    <meta http-equiv="Content-Security-Policy" content="${policy}" />`);
+      },
+    },
+  };
+}
 
 // https://vitejs.dev/config
 export default defineConfig((env) => {
@@ -24,7 +62,7 @@ export default defineConfig((env) => {
         },
       },
     },
-    plugins: [pluginExposeRenderer(name), nodePolyfills()],
+    plugins: [pluginExposeRenderer(name), nodePolyfills(), contentSecurityPolicy()],
     resolve: {
       preserveSymlinks: false,
       alias: {

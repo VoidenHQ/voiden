@@ -1,4 +1,4 @@
-import { ipcMain, BrowserWindow, protocol, type IpcMainInvokeEvent } from "electron";
+import { ipcMain, BrowserWindow, dialog, protocol, type IpcMainInvokeEvent } from "electron";
 import { Blob } from "node:buffer";
 import type { Agent, ProxyAgent } from "undici";
 import { request as undiciRequest, WebSocket, fetch, FormData } from "undici";
@@ -61,6 +61,8 @@ interface GrpcRegistryEntry {
   secure?: boolean;
   /** mTLS material for the target, resolved from .voiden/certificates.yaml. */
   clientCertificate?: ClientCertificateConnectOptions;
+  /** Set when the request goes through the active proxy. */
+  proxy?: GrpcProxyRoute;
 }
 
 // Global registry for gRPC connections
@@ -224,15 +226,27 @@ function createMultipartBlob(bytes: ArrayBuffer | ArrayLike<number>, type?: stri
   });
 }
 
-function applyProxyEnvForGrpc(settings: any, requestUrl: string) {
+/** How one gRPC channel reaches its target through the active proxy. */
+interface GrpcProxyRoute {
+  /** The proxy's host:port: the channel dials it and sends CONNECT. */
+  address: string;
+  options: grpc.ChannelOptions;
+}
+
+/**
+ * The proxy route for a gRPC request, or undefined to connect directly.
+ * Set per channel: writing the proxy (and its password) into process.env
+ * would leak it to every script and terminal the app starts afterwards.
+ */
+function grpcProxyRoute(settings: any, requestUrl: string): GrpcProxyRoute | undefined {
   try {
     const proxyEnabled = settings?.proxy?.enabled === true;
     const activeProxyId = settings?.proxy?.activeProxyId;
-    if (!proxyEnabled || !activeProxyId) return;
+    if (!proxyEnabled || !activeProxyId) return undefined;
 
     const u = new URL(requestUrl);
     const active = settings.proxy.proxies?.find((p: any) => p.id === activeProxyId);
-    if (!active) return;
+    if (!active?.host || !active?.port) return undefined;
 
     // honor excludedDomains
     const hostname = u.hostname;
@@ -243,21 +257,27 @@ function applyProxyEnvForGrpc(settings: any, requestUrl: string) {
       }
       return hostname === pattern;
     });
-    if (excluded) return;
+    if (excluded) return undefined;
 
-    const auth = active.auth && active.username ? `${encodeURIComponent(active.username)}:${encodeURIComponent(active.password || "")}@` : "";
-    const proxyUrl = `http://${auth}${active.host}:${active.port}`;
-
-    // Set envs for grpc-js proxy tunneling (CONNECT)
-    if (u.protocol === "grpcs:") process.env.HTTPS_PROXY = proxyUrl;
-    else process.env.HTTP_PROXY = proxyUrl;
-
-    if (active.excludedDomains?.length) {
-      // Add to NO_PROXY so grpc-js bypasses those hosts
-      const list = active.excludedDomains.join(",");
-      process.env.NO_PROXY = process.env.NO_PROXY ? `${process.env.NO_PROXY},${list}` : list;
+    const port = u.port || (u.protocol === "grpc:" ? "80" : "443");
+    const options: grpc.ChannelOptions = {
+      "grpc.http_connect_target": `dns:${u.hostname}:${port}`,
+      // Don't let grpc-js also apply http_proxy from the environment.
+      "grpc.enable_http_proxy": 0,
+    };
+    if (active.auth && active.username) {
+      options["grpc.http_connect_creds"] = `${active.username}:${active.password || ""}`;
     }
-  } catch { }
+    return { address: `${active.host}:${active.port}`, options };
+  } catch {
+    return undefined;
+  }
+}
+
+/** A gRPC client for target, through the proxy route when there is one. */
+function newGrpcClient(target: string, creds: grpc.ChannelCredentials, options: grpc.ChannelOptions, proxy?: GrpcProxyRoute): grpc.Client {
+  if (!proxy) return new grpc.Client(target, creds, options);
+  return new grpc.Client(proxy.address, creds, { ...options, ...proxy.options });
 }
 
 // Store WebSocket configurations for later creation
@@ -389,14 +409,14 @@ async function handleGrpcConnection(url: string, protocol: string, headers: Reco
     return { status: 0, statusText: "grpc-method-required" };
   }
 
-  applyProxyEnvForGrpc(settings, url);
+  const proxy = grpcProxyRoute(settings, url);
 
   const creds = insecure ? grpc.credentials.createInsecure() : grpc.credentials.createSsl();
   const channelOptions: grpc.ChannelOptions = {
     "grpc.ssl_target_name_override": u.hostname,
     "grpc.default_authority": u.hostname,
   };
-  const client = new grpc.Client(address, creds, channelOptions);
+  const client = newGrpcClient(address, creds, channelOptions, proxy);
 
   const grpcId = makeId();
   grpcRegistry.set(grpcId, { client, method: methodPath, target: address });
@@ -495,7 +515,63 @@ async function handleGrpcConnection(url: string, protocol: string, headers: Reco
   };
 }
 
-function createProjectFileReader(activeProject?: string): (filePath: string) => Promise<Buffer> {
+/** Files outside the project the user has allowed a request to upload, this session. */
+const allowedOutsideFiles = new Set<string>();
+const outsideFilePrompts = new Map<string, Promise<boolean>>();
+
+function isInside(root: string, file: string): boolean {
+  const rel = path.relative(root, file);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+/**
+ * A .void file can name any path as a binary or multipart body, so a shared
+ * file could quietly upload ~/.ssh/id_rsa on Send. Files inside the project
+ * are read as before; a file outside it needs the user's OK once per session.
+ * With no window (headless runs) there is nobody to ask, and the read goes ahead.
+ */
+async function confirmOutsideProjectFile(file: string, activeProject: string | undefined, event?: IpcMainInvokeEvent): Promise<void> {
+  let real: string;
+  try {
+    real = await fs.realpath(file);
+  } catch {
+    return; // missing: let the read report it
+  }
+  if (activeProject) {
+    const root = await fs.realpath(activeProject).catch(() => path.resolve(activeProject));
+    if (isInside(root, real)) return;
+  }
+  if (allowedOutsideFiles.has(real)) return;
+
+  const win = (event && BrowserWindow.fromWebContents(event.sender))
+    || BrowserWindow.getFocusedWindow()
+    || BrowserWindow.getAllWindows()[0];
+  if (!win) return;
+
+  let prompt = outsideFilePrompts.get(real);
+  if (!prompt) {
+    prompt = dialog.showMessageBox(win, {
+      type: "warning",
+      buttons: ["Cancel", "Allow"],
+      defaultId: 0,
+      cancelId: 0,
+      message: "Send a file from outside this project?",
+      detail: `This request uploads a file that is outside the open project:\n\n${real}\n\nOnly allow this if you added the file yourself.`,
+    }).then(({ response }) => response === 1)
+      .finally(() => outsideFilePrompts.delete(real));
+    outsideFilePrompts.set(real, prompt);
+  }
+  if (!(await prompt)) {
+    throw new Error(`Blocked: ${real} is outside the project and was not allowed.`);
+  }
+  allowedOutsideFiles.add(real);
+}
+
+function createProjectFileReader(activeProject?: string, event?: IpcMainInvokeEvent): (filePath: string) => Promise<Buffer> {
+  const read = async (file: string) => {
+    await confirmOutsideProjectFile(file, activeProject, event);
+    return fs.readFile(file);
+  };
   return async (filePath: string) => {
     // Determine whether the stored path is genuinely absolute.
     // On Windows, /foo/bar is "root-relative" (path.isAbsolute returns true) but should be
@@ -508,16 +584,16 @@ function createProjectFileReader(activeProject?: string): (filePath: string) => 
 
     if (activeProject && !isGenuinelyAbsolute) {
       // Clearly relative — resolve against the project directory.
-      return fs.readFile(path.join(activeProject, filePath));
+      return read(path.join(activeProject, filePath));
     }
 
     // Absolute path: use as-is. But fall back to project-relative on ENOENT so that
     // legacy .void files with a spurious leading "/" still work on all platforms.
     try {
-      return await fs.readFile(filePath);
+      return await read(filePath);
     } catch (err: any) {
       if (err?.code === 'ENOENT' && activeProject) {
-        return fs.readFile(path.join(activeProject, filePath));
+        return read(path.join(activeProject, filePath));
       }
       throw err;
     }
@@ -567,7 +643,7 @@ function createElectronSecureAdapter(params: {
 
   const adapter: SecureRequestAdapter = {
     replaceVar,
-    readFile: createProjectFileReader(activeProject),
+    readFile: createProjectFileReader(activeProject, event),
     getDispatcher: (url: string, clientCertificate, options) =>
       getDispatcher(settings, url, clientCertificate, options),
     resolveClientCertificate: resolveClientCertificateForUrl,
@@ -1525,7 +1601,7 @@ export function registerRequestIpcHandler() {
         "grpc.default_authority": host,
       };
 
-      const client = new grpc.Client(target, creds, channelOptions);
+      const client = newGrpcClient(target, creds, channelOptions, entry.proxy);
 
       await new Promise<void>((resolve, reject) => {
         const deadline = Date.now() + 10000;
@@ -1682,7 +1758,7 @@ export function registerRequestIpcHandler() {
             "grpc.default_authority": host,
           };
 
-          const uclient = new grpc.Client(target, creds, channelOptions);
+          const uclient = newGrpcClient(target, creds, channelOptions, entry.proxy);
 
           await new Promise<void>((resolve, reject) => {
             const deadline = Date.now() + 10000;
@@ -2187,8 +2263,7 @@ async function handleGrpcRequest(
     const insecure = u.protocol === "grpc:";
     const defaultPort = insecure ? 80 : 443;
     const address = `${u.hostname}:${u.port || defaultPort}`;
-    // Apply proxy settings
-    applyProxyEnvForGrpc(settings, url);
+    const proxy = grpcProxyRoute(settings, url);
 
     // Convert metadata object to grpc.Metadata
     const grpcMetadata = new grpc.Metadata();
@@ -2258,6 +2333,7 @@ async function handleGrpcRequest(
       metadata: grpcMetadata,
       secure: !insecure,
       clientCertificate,
+      proxy,
     });
 
     // Return connection info without actually connecting
