@@ -1,6 +1,6 @@
 import { writeFileSync, mkdirSync } from 'fs'
-import { dirname } from 'path'
-import type { RunResult } from '../types.js'
+import { dirname, isAbsolute, relative, sep } from 'path'
+import type { RunEntry, RunResult } from '../types.js'
 import { resolveReportPath } from './outputPath.js'
 
 // --- XML helpers ---
@@ -123,10 +123,17 @@ function classify(result: RunResult): Outcome {
   return { kind: 'pass' }
 }
 
-function toTestCase(file: string, result: RunResult): TestCase {
+/** Path relative to the working directory when the file is inside it, so names match across machines and CI runners. */
+function displayPath(file: string): string {
+  const rel = relative(process.cwd(), file)
+  return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel.split(sep).join('/') : file
+}
+
+function toTestCase(file: string, result: RunResult, iteration?: number): TestCase {
   const label = result.method || result.protocol.toUpperCase()
+  const suffix = iteration ? ` (iteration ${iteration})` : ''
   return {
-    name: `${label} ${result.url}`.trim(),
+    name: `${label} ${result.url}`.trim() + suffix,
     classname: file,
     durationMs: result.durationMs,
     outcome: classify(result),
@@ -172,16 +179,18 @@ function totalsAttrs(t: Totals): string {
  * @returns The absolute path that was written.
  */
 export function exportToJunit(
-  results: Array<{ file: string; result: RunResult }>,
+  results: RunEntry[],
   outputPath: string,
 ): string {
   outputPath = resolveReportPath(outputPath, 'xml')
 
   const suites = new Map<string, TestCase[]>()
-  for (const { file, result } of results) {
+  for (const { file: rawFile, result, iteration } of results) {
+    const file = displayPath(rawFile)
+    const tc = toTestCase(file, result, iteration)
     const cases = suites.get(file)
-    if (cases) cases.push(toTestCase(file, result))
-    else suites.set(file, [toTestCase(file, result)])
+    if (cases) cases.push(tc)
+    else suites.set(file, [tc])
   }
 
   const all = [...suites.values()].flat()

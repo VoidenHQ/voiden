@@ -729,7 +729,8 @@ voiden-runner run ./tests/ --junit ./results/
 ```
 
 The report has one `<testsuite>` per `.void` file and one `<testcase>` per
-request (`name` is `METHOD url`, `classname` is the file). Each test case is
+request (`name` is `METHOD url`, plus `(iteration n)` in a [`--data`](#data-driven-runs) run;
+`classname` is the file, relative to the working directory). Each test case is
 exactly one of:
 
 - **passed** — no child element

@@ -29,7 +29,7 @@ describe('exportToJunit', () => {
   })
 
   // Each test gets its own output file, and the XML is read back from disk.
-  const render = (results: Array<{ file: string; result: RunResult }>): string => {
+  const render = (results: Array<{ file: string; iteration?: number; result: RunResult }>): string => {
     const out = exportToJunit(results, join(dir, `report-${n++}.xml`))
     return readFileSync(out, 'utf-8')
   }
@@ -316,5 +316,25 @@ describe('exportToJunit', () => {
     const out = exportToJunit([{ file: 'a.void', result: ok() }], join(dir, 'deep', 'er', 'report.xml'))
     expect(existsSync(out)).toBe(true)
     expect(isAbsolute(out)).toBe(true)
+  })
+
+  it('adds the iteration to the test name for --data runs', () => {
+    const xml = render([
+      { file: 'a.void', iteration: 1, result: ok() },
+      { file: 'a.void', iteration: 2, result: ok() },
+    ])
+    expect(xml).toContain('(iteration 1)"')
+    expect(xml).toContain('(iteration 2)"')
+  })
+
+  it('names suites by their path relative to the working directory', () => {
+    const xml = render([{ file: join(process.cwd(), 'tests', 'users.void'), result: ok() }])
+    expect(xml).toContain('<testsuite name="tests/users.void"')
+    expect(xml).toContain('classname="tests/users.void"')
+  })
+
+  it('keeps the path as given when the file is outside the working directory', () => {
+    const xml = render([{ file: '/elsewhere/users.void', result: ok() }])
+    expect(xml).toContain('<testsuite name="/elsewhere/users.void"')
   })
 })
