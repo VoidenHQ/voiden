@@ -286,6 +286,12 @@ function toRunResult(response: PipelineResponse, url: string, startMs: number): 
 
 export interface RunOptions {
   env?:         Record<string, string>
+  /**
+   * The current data row's values (run --data), resolved as {{data.<column>}}.
+   * Kept apart from `env`: they don't override env variables, and scripts'
+   * voiden.env.get() doesn't see them.
+   */
+  data?:        Record<string, string>
   verbose?:     boolean
   skipPlugins?: ReadonlySet<string>
   /** Shared in-memory runtime variables map ({{process.xxx}}). Mutated in place after each section. */
@@ -449,7 +455,9 @@ export async function runVoidFile(
     // Script sub-requests share the section's jar, so a login made with voiden.sendRequest()
     // reaches the request itself, and `cookie_jar: false` turns both off.
     ;(editor as any).__cliSendRequest = createCliScriptSendRequest(env, runtimeVars, options.projectRoot, options.network, requestJar)
-    const ipcAdapter = createCliElectron(env, runtimeVars, options.projectRoot, options.network, requestJar, tableRows(normalizedBlocks, 'cookies-table'))
+    // The data row goes to the request so {{data.xxx}} resolves wherever {{KEY}} does. Script
+    // sub-requests (voiden.sendRequest) don't get it: scripts will read it through voiden.iteration.
+    const ipcAdapter = createCliElectron(env, runtimeVars, options.projectRoot, options.network, requestJar, tableRows(normalizedBlocks, 'cookies-table'), options.data)
 
     // Extract raw request info before executing — used to populate failure
     // results when the pipeline catches the error internally (e.g. unresolved

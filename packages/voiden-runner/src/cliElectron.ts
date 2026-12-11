@@ -5,11 +5,12 @@
  * runs entirely in Node.js — no IPC, no Electron main process involved.
  *
  * Electron side:   sendRequestHybrid(..., window.electron)
- * CLI side:        sendRequestHybrid(..., createCliElectron(env, runtimeVars, projectRoot))
+ * CLI side:        sendRequestHybrid(..., createCliElectron(env, runtimeVars, projectRoot, network, cookieJar, cookies, data))
  *
  * request.sendSecure  → delegates to executeSecureRequest from @voiden/executors
  *                        (same variable replacement + body building + HTTP execution)
- * env.replaceVariables → replaceEnvVars() from the --env file
+ * env.replaceVariables → {{data.<column>}} from the current data row (run --data),
+ *                        then replaceEnvVars() from the --env file
  * state.get           → returns a stub (no active project in CLI)
  * runtime.*           → stubs for UI-only hooks (preSend vars, linked blocks, etc.)
  */
@@ -30,6 +31,17 @@ import { readFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { applyProcessVarsToState, resolveProcessVarValue } from './runtimeVars.js'
 import { createCliDispatcher, ensureUndiciAgent, type CliNetworkOptions } from './dispatcher.js'
+import { resolveDataVariables } from './iterationData.js'
+
+/**
+ * Replace {{data.<column>}} placeholders from the current data row, when the
+ * run has one, leaving every other placeholder for the env and runtime
+ * variables. The row is never merged into the env, so an env variable can't
+ * be hidden by a column with the same name.
+ */
+function replaceDataVars(text: string, data: Record<string, string> | undefined): string {
+  return data ? resolveDataVariables(text, data) : text
+}
 
 /**
  * Resolves a binary/multipart file field's stored path the same way
@@ -106,6 +118,8 @@ export function replaceCliVariables(
 function buildCliSecureAdapter(params: {
   env: Record<string, string>
   runtimeVars: Record<string, any>
+  /** The current data row (run --data), for {{data.<column>}}. Script sub-requests leave it out. */
+  data?: Record<string, string>
   projectRoot?: string
   network?: CliNetworkOptions
   followRedirects?: boolean
@@ -113,8 +127,9 @@ function buildCliSecureAdapter(params: {
   signal?: AbortSignal
   cookieJar?: CookieJarAdapter
 }): SecureRequestAdapter {
-  const { env, runtimeVars, projectRoot, network, followRedirects, timeoutMs, signal, cookieJar } = params
-  const replaceVar = (text: string) => Promise.resolve(replaceCliVariables(text, env, runtimeVars))
+  const { env, runtimeVars, data, projectRoot, network, followRedirects, timeoutMs, signal, cookieJar } = params
+  const replaceVar = (text: string) =>
+    Promise.resolve(replaceCliVariables(replaceDataVars(text, data), env, runtimeVars))
 
   return {
     replaceVar,
@@ -139,6 +154,7 @@ async function sendSecure(
 ): Promise<any> {
   const env: Record<string, string> = (requestState as any).__cliEnv ?? {}
   const runtimeVars: Record<string, any> = (requestState as any).__cliRuntimeVars ?? {}
+  const data: Record<string, string> | undefined = (requestState as any).__cliData
   const projectRoot: string | undefined = (requestState as any).__cliProjectRoot
   const network: CliNetworkOptions | undefined = (requestState as any).__cliNetwork
 
@@ -151,6 +167,7 @@ async function sendSecure(
   const adapter = buildCliSecureAdapter({
     env,
     runtimeVars,
+    data,
     projectRoot,
     network,
     followRedirects,
@@ -278,6 +295,7 @@ export function createCliScriptSendRequest(
  * @param network Optional CLI proxy, TLS, and timeout configuration.
  * @param cookieJar Cookies to send and store; omit to send and store none.
  * @param cookies Enabled rows of the section's cookies table.
+ * @param data The current data row's values (run --data), resolved as `{{data.<column>}}`; leave it out when the run has no data file.
  * @returns CLI Electron-compatible adapter instance.
  * @example
  * const cliElectron = createCliElectron(env, runtimeVars, process.cwd(), { proxy: 'http://localhost:8080' })
@@ -289,6 +307,7 @@ export function createCliElectron(
   network?: CliNetworkOptions,
   cookieJar?: CookieJarAdapter,
   cookies: CookieRow[] = [],
+  data?: Record<string, string>,
 ) {
   return {
     isApp: false,
@@ -296,8 +315,8 @@ export function createCliElectron(
     request: {
       /**
        * Drop-in replacement for window.electron.request.sendSecure.
-       * Injects __cliEnv/__cliRuntimeVars/__cliProjectRoot/__cliNetwork so sendSecure
-       * can access them without changing the RestApiRequestState interface.
+       * Injects __cliEnv/__cliRuntimeVars/__cliData/__cliProjectRoot/__cliNetwork so
+       * sendSecure can access them without changing the RestApiRequestState interface.
        */
       sendSecure: (requestState: RestApiRequestState, signalState?: any) =>
         sendSecure({
@@ -308,6 +327,7 @@ export function createCliElectron(
           __cliCookies: cookieJar,
           __cliEnv: env,
           __cliRuntimeVars: runtimeVars,
+          __cliData: data,
           __cliProjectRoot: projectRoot,
           __cliNetwork: network,
         } as any, signalState),
@@ -315,7 +335,7 @@ export function createCliElectron(
 
     env: {
       /** Drop-in for window.electron.env.replaceVariables (used in auth header building) */
-      replaceVariables: (text: string) => Promise.resolve(replaceEnvVars(text, env)),
+      replaceVariables: (text: string) => Promise.resolve(replaceEnvVars(replaceDataVars(text, data), env)),
     },
 
     state: {
