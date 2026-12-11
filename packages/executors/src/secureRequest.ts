@@ -145,6 +145,9 @@ export function deleteHttpHeader(headers: Record<string, string>, name: string):
   }
 }
 
+/** Headers the HTTP client adds itself when they are absent, so removing one means sending it empty. */
+const CLIENT_FILLED_HEADERS = new Set(['user-agent', 'accept', 'accept-language', 'accept-encoding', 'sec-fetch-mode'])
+
 export function addDefaultHttpHeaders(headers: Record<string, string>, url: string): void {
   const host = new URL(url).host
   if (!hasHttpHeader(headers, 'User-Agent'))       headers['User-Agent'] = 'Voiden/1.0 (Electron)'
@@ -603,6 +606,30 @@ export async function executeSecureRequest(
     deleteHttpHeader(headers, 'Cookie')
     if (merged) headers.Cookie = merged
     cookieFetch = createCookieFetch({ jar: cookieJar, followRedirects, manualCookie })
+  }
+
+  // ── 11a-2. Headers a script removed ────────────────────────────────────────
+  // A script's headers.remove(name) takes the header out of the request's own list. The ones
+  // added above (defaults, Content-Type from the body) are not in that list, so the script
+  // records the names and they are dropped here. A header the request itself still has (for
+  // instance one the script added again after removing it) is kept. Cookie-jar cookies are not
+  // covered: they are controlled with `cookie_jar: false`.
+  const suppressed = requestState.metadata?.suppressedHeaders
+  if (Array.isArray(suppressed) && suppressed.length > 0) {
+    const own = new Set(
+      (requestState.headers ?? [])
+        .filter(h => h.enabled !== false)
+        .map(h => String(h.key ?? '').trim().toLowerCase()),
+    )
+    for (const name of suppressed) {
+      const lower = String(name).trim().toLowerCase()
+      if (!lower || lower === 'cookie' || own.has(lower)) continue
+      deleteHttpHeader(headers, lower)
+      // The HTTP client fills these in when they are missing, so say "none" explicitly: an empty
+      // value, and a string body sent as bytes so no Content-Type is guessed.
+      if (CLIENT_FILLED_HEADERS.has(lower)) headers[lower] = ''
+      if (lower === 'content-type' && typeof fetchOptions.body === 'string') fetchOptions.body = Buffer.from(fetchOptions.body)
+    }
   }
 
   // ── 11b. Advanced auth ─────────────────────────────────────────────────────
