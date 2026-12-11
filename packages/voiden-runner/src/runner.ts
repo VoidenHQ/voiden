@@ -210,6 +210,22 @@ function blocksToDoc(blocks: any[]): any {
 
 // ─── PipelineResponse → RunResult ────────────────────────────────────────────
 
+/**
+ * Fill {{KEY}} / {{process.KEY}} in a raw block value for display only, so a
+ * request that failed before the pipeline resolved it (e.g. connection refused)
+ * shows the URL it actually tried. Unknown keys stay as {{KEY}}, which still
+ * points at a missing variable.
+ */
+function fillVarsForDisplay(text: string, env: Record<string, string>, runtimeVars: Record<string, any>): string {
+  return text.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (match, key: string) => {
+    if (key.startsWith('process.')) {
+      const v = runtimeVars[key.slice('process.'.length)]
+      return v === undefined ? match : String(v)
+    }
+    return env[key] ?? match
+  })
+}
+
 function toRunResult(response: PipelineResponse, url: string, startMs: number): RunResult {
   const durationMs = response.elapsedTime ?? (Date.now() - startMs)
 
@@ -286,6 +302,12 @@ function toRunResult(response: PipelineResponse, url: string, startMs: number): 
 
 export interface RunOptions {
   env?:         Record<string, string>
+  /**
+   * The current data row's values (run --data), resolved as {{data.<column>}}.
+   * Kept apart from `env`: they don't override env variables, and scripts'
+   * voiden.env.get() doesn't see them.
+   */
+  data?:        Record<string, string>
   verbose?:     boolean
   skipPlugins?: ReadonlySet<string>
   /** Shared in-memory runtime variables map ({{process.xxx}}). Mutated in place after each section. */
@@ -449,7 +471,9 @@ export async function runVoidFile(
     // Script sub-requests share the section's jar, so a login made with voiden.sendRequest()
     // reaches the request itself, and `cookie_jar: false` turns both off.
     ;(editor as any).__cliSendRequest = createCliScriptSendRequest(env, runtimeVars, options.projectRoot, options.network, requestJar)
-    const ipcAdapter = createCliElectron(env, runtimeVars, options.projectRoot, options.network, requestJar, tableRows(normalizedBlocks, 'cookies-table'))
+    // The data row goes to the request so {{data.xxx}} resolves wherever {{KEY}} does. Script
+    // sub-requests (voiden.sendRequest) don't get it: scripts will read it through voiden.iteration.
+    const ipcAdapter = createCliElectron(env, runtimeVars, options.projectRoot, options.network, requestJar, tableRows(normalizedBlocks, 'cookies-table'), options.data)
 
     // Extract raw request info before executing — used to populate failure
     // results when the pipeline catches the error internally (e.g. unresolved
@@ -469,7 +493,7 @@ export async function runVoidFile(
         result: {
           protocol:       'rest',
           method:         raw.method,
-          url:            raw.url,
+          url:            fillVarsForDisplay(raw.url, env, runtimeVars),
           success:        false,
           durationMs:     Date.now() - startMs,
           error:          err?.message ?? String(err),
@@ -485,7 +509,7 @@ export async function runVoidFile(
     // If the request failed before it was sent (empty URL / no requestMeta),
     // fill in the raw block values so the CLI can show what was attempted.
     if (!runResult.success && !runResult.url && raw.url) {
-      runResult.url    = raw.url
+      runResult.url    = fillVarsForDisplay(raw.url, env, runtimeVars)
       runResult.method = runResult.method ?? raw.method
       if (!runResult.requestHeaders && Object.keys(raw.headers).length) {
         runResult.requestHeaders = raw.headers

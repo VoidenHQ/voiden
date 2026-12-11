@@ -3,6 +3,39 @@
 All notable changes to `@voiden/runner` are documented here. This package is
 versioned and released independently of the Voiden desktop app.
 
+## Unreleased
+
+### Added
+- `run --data <file>`: data-driven runs. Every file runs once per row of a `.csv` (header row plus
+  one line per iteration), `.json` or `.yaml` (list of objects) data file, with the row's columns
+  available as `{{data.<column>}}`. Row values are kept apart from the environment, so `--env`,
+  `--profile` and `--env-var` work as before. Data files follow the Stitch plugin's rules: a `name`
+  (or `__name__`) column labels the row, a row with `"enabled": false` is skipped, and a
+  `{ name, variables: { … } }` row takes its values from `variables`. Runtime variables carry over
+  between iterations as they do between files, and `--bail` also skips the iterations that haven't
+  started. Results are grouped under `Iteration n/N` headings (with the row's label) and a
+  passed/failed iteration count in the summary; `--json`/`--output-json` add an `iteration` field
+  per request and `summary.iterations`, CSV reports get an `Iteration` column, and email reports
+  show the iteration on each request.
+- `parseIterationData`, `parseCsvIterationData`, `parseJsonIterationData`, `parseYamlIterationData`,
+  `iterationDataFormat`, `resolveDataVariables`, `loadIterationData`, `summarizeIterations`,
+  `printIterationHeader` and the `RunEntry`, `IterationRow`, `IterationDataFormat` and
+  `IterationSummary` types are exported from the library entry point, `runVoidFile` takes the
+  current row as its `data` option, and `printRunSummary` takes an optional iteration summary, so
+  the app's bundled `voiden run --data` shares the same implementation.
+- `--junit <path>` on `run` and `report generate`: export a JUnit XML report for CI test dashboards
+  (Jenkins, GitLab, GitHub Actions, etc.). One `<testsuite>` per `.void` file and one `<testcase>`
+  per request. A failed assertion is a `<failure>` listing its expected and actual values; a
+  network/runner error, or an unsuccessful response with no failed assertion, is an `<error>`
+  (an error takes precedence, so a test case is never counted as both). Request and response
+  headers and bodies are never written. Accepts a file path or a directory
+  (`voiden-report-<timestamp>.xml` is created inside it), like `--csv`.
+- `--html <path>` on `run` and `report generate`: write the same HTML report that `--mail` sends,
+  minus the email attachment footer, to a file, with the same path rules as `--csv`. Unlike
+  `--junit`, it includes request and response headers and bodies.
+- `--csv`, `--junit`, `--html` and `--output-json` can be combined in one run. Under `--json`, the
+  `--junit`/`--html` success messages are not printed, so stdout stays machine-readable.
+
 ## v2.3.0 - 2026-09-28
 
 ### Fixed
