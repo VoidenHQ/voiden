@@ -26,6 +26,16 @@ describe('loadEnvFile', () => {
     expect(loadEnvFile(filePath)).toEqual({ FOO: 'bar', TOKEN: 'secret', QUOTED: 'q' })
   })
 
+  it('keeps quotes that are part of the value, like the app does', () => {
+    const filePath = write('quotes.env', 'ETAG=W/"33a64df5"\nFILTER=Name eq \'Bob\'\nPAIR="wrapped"\nMISMATCHED="abc\'\n')
+    expect(loadEnvFile(filePath)).toEqual({
+      ETAG: 'W/"33a64df5"',
+      FILTER: "Name eq 'Bob'",
+      PAIR: 'wrapped',
+      MISMATCHED: '"abc\'',
+    })
+  })
+
   it('still throws on a malformed .env line missing "="', () => {
     const filePath = write('bad.env', 'FOO bar\n')
     expect(() => loadEnvFile(filePath)).toThrow('Malformed line 1 in .env file: missing "="')

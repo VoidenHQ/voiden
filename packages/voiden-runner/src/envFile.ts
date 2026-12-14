@@ -60,6 +60,15 @@ export function loadEnvFile(envPath: string, environmentName?: string): Record<s
   return parseDotEnv(content)
 }
 
+/** Drops one pair of surrounding quotes only when both ends match, the same rule as the app's
+ *  parseEnvContent (apps/electron/src/main/folderEnv.ts), so W/"abc" or name eq 'x' keep their quotes. */
+export function stripMatchingQuotes(value: string): string {
+  if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+    return value.substring(1, value.length - 1)
+  }
+  return value
+}
+
 function parseDotEnv(content: string): Record<string, string> {
   const env: Record<string, string> = {}
   const lines = content.split('\n')
@@ -69,7 +78,7 @@ function parseDotEnv(content: string): Record<string, string> {
     const eq = line.indexOf('=')
     if (eq === -1) throw new Error(`Malformed line ${i + 1} in .env file: missing "="`)
     const key = line.slice(0, eq).trim()
-    const val = line.slice(eq + 1).trim().replace(/^["']|["']$/g, '')
+    const val = stripMatchingQuotes(line.slice(eq + 1).trim())
     if (!key) throw new Error(`Malformed line ${i + 1} in .env file: empty key`)
     env[key] = val
   }
