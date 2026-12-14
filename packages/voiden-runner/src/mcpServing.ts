@@ -29,6 +29,7 @@ import { planServedTools, registerToolsFromDecisions, getCommitSha, type ServeDe
 import { parseVoidFile, groupBlocksIntoSections, resolveLinkedFiles, resolveLinkedBlocks } from '@voiden/executors'
 import type { RunResult } from './types.js'
 import { discoverEnvProfiles, resolveEnvProfile } from './envProfiles.js'
+import { stripMatchingQuotes } from './envFile.js'
 import { z } from 'zod'
 
 /**
@@ -73,7 +74,7 @@ function loadEnvFile(envPath: string): Record<string, string> {
     const eq = line.indexOf('=')
     if (eq === -1) continue
     const key = line.slice(0, eq).trim()
-    const val = line.slice(eq + 1).trim().replace(/^["']|["']$/g, '')
+    const val = stripMatchingQuotes(line.slice(eq + 1).trim())
     if (key) env[key] = val
   }
   return env

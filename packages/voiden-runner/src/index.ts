@@ -44,7 +44,7 @@ import {
   getMcpStatus,
   MCP_SKILL_MARKDOWN,
 } from '@voiden/executors'
-import { loadEnvFile } from './envFile.js'
+import { loadEnvFile, stripMatchingQuotes } from './envFile.js'
 import { resolveCliEnv } from './envProfiles.js'
 import {
   appendSessionResults,
@@ -607,7 +607,7 @@ program
           process.exit(EXIT_USAGE_ERROR)
         }
         const key = pair.slice(0, eq).trim()
-        const val = pair.slice(eq + 1).trim().replace(/^["']|["']$/g, '')
+        const val = stripMatchingQuotes(pair.slice(eq + 1).trim())
         if (!key) {
           console.error(chalk.red(`  ✗  Invalid --env-var format: "${pair}" (key cannot be empty)`))
           process.exit(EXIT_USAGE_ERROR)
