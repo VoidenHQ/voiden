@@ -323,7 +323,8 @@ jobs:
   # ── apt + snap publishing (beta + stable only) ────────────────────────────────
   package-managers:
     name: Release Package Managers
-    needs: [build, resolve-channel]
+    # After the GitHub Release: publish-choco.js downloads the installer from it.
+    needs: [build, resolve-channel, release]
     if: needs.resolve-channel.outputs.channel == 'beta' || needs.resolve-channel.outputs.channel == 'stable'
     uses: ./.github/workflows/release-package-managers.yml
     secrets: inherit
