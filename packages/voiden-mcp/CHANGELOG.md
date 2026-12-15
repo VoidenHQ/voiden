@@ -3,6 +3,17 @@
 All notable changes to `@voiden/mcp` are documented here. This package is
 versioned and released independently of the Voiden desktop app.
 
+## v1.0.0-beta - 2026-12-15
+
+### Security
+- `--oauth`: the auto-approve page escapes the client's redirect URI, so a crafted URI can no
+  longer run its own script in that page.
+
+### Changed
+- Uses `@voiden/runner` 2.5.1-beta.1: tools now get the cookie jar, data blocks, the new script
+  APIs (`voiden.sendRequest()`, `headers.remove()`, `variables.unset/clear()`), client
+  certificates, and assertions deciding pass/fail.
+
 ## v0.0.19 - 2026-09-28
 
 ### Fixed

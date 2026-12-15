@@ -1,11 +1,24 @@
 # Changelog
 
-All notable changes to `@voiden/runner` are documented here. This package is
-versioned and released independently of the Voiden desktop app.
+All notable changes to `@voiden/runner` are documented here. From 2.5.1-beta.1
+its version matches the Voiden desktop app it ships with.
 
-## Unreleased
+## v2.5.1-beta.1 - 2026-12-15
+
+From this release the runner's version follows the Voiden app it ships with.
+Needs `@voiden/executors` 0.1.14.
 
 ### Added
+- Cookie jar: cookies from `Set-Cookie` are stored and sent on later requests, as in the app.
+  In session mode they are saved to the project's `.voiden/cookies.json` (shared with the app);
+  with `--no-session` each file gets its own jar in memory. `--no-cookies` turns it off, and a
+  section's `cookie_jar: false` option skips it for one request
+  ([#657](https://github.com/VoidenHQ/voiden/issues/657)).
+- Scripts can call `voiden.sendRequest()`, read `voiden.cookies`, use
+  `voiden.variables.unset/clear()`, and remove headers with `voiden.request.headers.remove()`,
+  including the ones the runner adds itself (needs `voiden-scripting` 1.2.0).
+- Client certificates (mTLS) from `.voiden/certificates.yaml`, and AWS Signature V4 and Hawk auth
+  (with `voiden-advanced-auth` 2.0.11).
 - `run` reads a `.void` file's `data` block: the file runs once per row of the attached `.csv`,
   `.json` or `.yaml` file, with no flag needed, the same as Run All in the app. Files without a
   data block run once. `--data <file>` now replaces the files' own data blocks for that run. A data
@@ -48,6 +61,19 @@ versioned and released independently of the Voiden desktop app.
   `--junit`, it includes request and response headers and bodies.
 - `--csv`, `--junit`, `--html` and `--output-json` can be combined in one run. Under `--json`, the
   `--junit`/`--html` success messages are not printed, so stdout stays machine-readable.
+- When a request has assertions (assertion blocks or `voiden.assert`), they decide whether it
+  passes: an expected 404 with passing assertions passes, and a 200 with a failing assertion
+  fails. A script that throws fails the request.
+
+### Fixed
+- A plugin runner downloaded to `~/.voiden/extensions` is used only when it is not older than the
+  runner's bundled copy, so an old cached `voiden-scripting` no longer hides new script features.
+- Saved runtime variables are written even when a run empties them, so an unset or cleared
+  variable no longer comes back on the next run.
+- A network error shows its reason, and a request with an unresolved path parameter is not sent.
+- WebSocket requests and the first run without a network connection work.
+- An HTTP method typed in lower case (e.g. `patch`) is sent in upper case.
+- Durations are rounded, and a failed request shows its resolved URL.
 
 ## v2.3.0 - 2026-09-28
 
