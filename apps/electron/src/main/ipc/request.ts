@@ -1758,13 +1758,18 @@ export function registerRequestIpcHandler() {
             "grpc.default_authority": host,
           };
 
+          // A new channel per Send: close it when the call is done, or a failed
+          // connect keeps retrying in the background until the app quits.
           const uclient = newGrpcClient(target, creds, channelOptions, entry.proxy);
-
-          await new Promise<void>((resolve, reject) => {
-            const deadline = Date.now() + 10000;
-            uclient.waitForReady(deadline, (err) => err ? reject(err) : resolve());
-          });
-          return await handleUnaryCall(grpcId, uclient, protoFilePath, packageName, service, method, parsedPayload, metadata);
+          try {
+            await new Promise<void>((resolve, reject) => {
+              const deadline = Date.now() + 10000;
+              uclient.waitForReady(deadline, (err) => err ? reject(err) : resolve());
+            });
+            return await handleUnaryCall(grpcId, uclient, protoFilePath, packageName, service, method, parsedPayload, metadata);
+          } finally {
+            uclient.close();
+          }
 
         case 'server_streaming':
           return await handleServerStreamingCall(grpcId, client, protoFilePath, packageName, service, method, parsedPayload, metadata, entry);
