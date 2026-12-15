@@ -62,6 +62,19 @@ in `package.json`.
 
 - **all three match** → nothing to do.
 
+## Plugin changelog entry style
+
+A plugin's own `changelog.json` (`plugins/<name>/changelog.json`, prepended
+newest-first, same `{version, date, title, changes}` shape as the app's) gets
+the **same one-line-per-bullet rule** as the core app changelog
+([[release-changelog]]'s part 1): each bullet is a single short sentence
+naming the user-visible change, not a paragraph. No mechanism, no "because",
+no walkthrough of the bug or the fix — state the outcome and stop. If a
+bullet needs a second sentence to explain *why* or *how*, cut it down to just
+the *what*. This applies even though a plugin's audience is more technical
+than the app's — verbose entries are still harder to scan and don't match
+the rest of the file's existing entries.
+
 ## Notes
 
 - Never create a GitHub release on the user's behalf — always ask first,

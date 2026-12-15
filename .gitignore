@@ -43,7 +43,8 @@ dist-ssr
 # electron build target
 out
 .vite
-.claude
+.claude/*
+!.claude/skills
 
 /apps/cli/tokensInfo.json
 /apps/cli/environmentInfo.json
