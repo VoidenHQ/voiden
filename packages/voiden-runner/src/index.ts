@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url'
 import chalk from 'chalk'
 import { runVoidFile } from './runner.js'
 import { resolveFiles } from './discovery.js'
+import { exportOpenApiFromPath, openApiFormatFor } from './openapiExport.js'
 import { discoverTools, verifyTools, validateTools, upsertToolStatus, registerToolsFromDecisions, planServedTools, getCommitSha } from './mcpToolCapability.js'
 import type { ToolDef } from './toolRegistry.js'
 import { registerFixedTools, type SelectedEnv } from './mcpServing.js'
@@ -1762,6 +1763,65 @@ toolCmd
     }
 
     process.exit(anyFailing ? EXIT_RUN_FAILURE : EXIT_SUCCESS)
+  })
+
+// ── voiden-runner export ──────────────────────────────────────────────────────
+
+const exportCmd = program
+  .command('export')
+  .description('Export .void requests to other formats')
+
+exportCmd
+  .command('openapi [path]')
+  .description(
+    'Build an OpenAPI 3.1 spec from every .void file under a folder (default: current folder)\n\n' +
+    '  Each REST request becomes an operation: path/query/header tables become parameters,\n' +
+    '  body blocks the request body, auth blocks security schemes, and saved responses examples.\n\n' +
+    '  Examples:\n' +
+    '    voiden-runner export openapi                      # YAML to stdout\n' +
+    '    voiden-runner export openapi ./api -o openapi.json\n' +
+    '    voiden-runner export openapi --format json --title "Orders API"'
+  )
+  .option('-o, --output <file>', 'Write the spec to a file instead of stdout (format follows the extension)')
+  .option('-f, --format <format>', 'yaml or json (default: yaml, or json for a .json --output)')
+  .option('--title <title>', 'info.title of the spec', 'Voiden API')
+  .option('--api-version <version>', 'info.version of the spec', '1.0.0')
+  .option('--project-root <dir>', 'Root that linked blocks resolve against (default: the exported folder)')
+  .action(async (inputPath: string | undefined, opts: { output?: string; format?: string; title: string; apiVersion: string; projectRoot?: string }) => {
+    const target = resolve(inputPath ?? '.')
+    if (!existsSync(target)) {
+      console.error(chalk.red(`  ✗  Path not found: ${target}`))
+      process.exit(EXIT_USAGE_ERROR)
+    }
+
+    let format
+    try {
+      format = openApiFormatFor(opts.format, opts.output)
+    } catch (err) {
+      console.error(chalk.red(`  ✗  ${(err as Error).message}`))
+      process.exit(EXIT_USAGE_ERROR)
+    }
+
+    const result = await exportOpenApiFromPath(target, {
+      format,
+      title: opts.title,
+      version: opts.apiVersion,
+      projectRoot: opts.projectRoot ? resolve(opts.projectRoot) : undefined,
+    })
+
+    // Warnings go to stderr so `export openapi > spec.yaml` stays a clean spec.
+    for (const w of result.warnings) console.error(chalk.yellow(`  ⚠  ${w.file}: ${w.message}`))
+
+    if (opts.output) {
+      const out = resolve(opts.output)
+      mkdirSync(dirname(out), { recursive: true })
+      writeFileSync(out, result.text, 'utf-8')
+      console.error(chalk.green(`  ✓  ${result.operationCount} operation(s) from ${result.fileCount} file(s) written to ${out}`))
+    } else {
+      process.stdout.write(result.text)
+    }
+
+    process.exit(result.fileCount === 0 ? EXIT_USAGE_ERROR : EXIT_SUCCESS)
   })
 
 program.parse()

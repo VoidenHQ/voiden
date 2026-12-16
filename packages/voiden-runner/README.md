@@ -18,6 +18,7 @@ GitHub Actions, GitLab CI, Docker, and more.
   - [session](#session)
   - [report](#report)
   - [plugin](#plugin)
+  - [export openapi](#export-openapi)
 - [Environment variables](#environment-variables)
 - [Runtime variables](#runtime-variables)
 - [Data-driven runs](#data-driven-runs)
@@ -187,6 +188,31 @@ Community plugins must be installed before they can be enabled.
 | Flag | Description |
 |---|---|
 | `--all` | Disable all plugins (core and community). |
+
+### `export openapi`
+
+```
+voiden-runner export openapi [path] [-o <file>] [--format yaml|json] [--title <title>] [--api-version <version>]
+```
+
+Builds an OpenAPI 3.1 spec from every `.void` file under `path` (default: the current folder). Each REST request becomes an operation:
+
+- the URL's host, or a leading `{{variable}}` such as `{{baseUrl}}`, becomes a server; `{{name}}` in the path becomes a `{name}` path parameter
+- path, query and header tables become parameters (disabled rows are left out)
+- `json_body`, `xml_body`, multipart and form tables become the request body, with a schema inferred from the JSON example
+- bearer, basic, API key and OAuth 2 auth blocks become security schemes
+- saved `response` blocks become example responses
+- the top-level folder becomes the operation's tag
+
+Linked blocks are resolved the same way `run` resolves them. Requests OpenAPI can't express (WebSocket, gRPC, a path and method already exported by another file) are skipped with a warning on stderr, so `voiden-runner export openapi > openapi.yaml` stays a clean spec.
+
+| Flag | Description |
+|---|---|
+| `-o, --output <file>` | Write the spec to a file instead of stdout. A `.json` file name selects JSON. |
+| `-f, --format <format>` | `yaml` (default) or `json` |
+| `--title <title>` | `info.title` (default: `Voiden API`) |
+| `--api-version <version>` | `info.version` (default: `1.0.0`) |
+| `--project-root <dir>` | Root that linked blocks resolve against (default: the exported folder) |
 
 ---
 
