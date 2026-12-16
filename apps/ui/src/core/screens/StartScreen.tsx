@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { openSettingsModal } from "@/core/stores/settingsModalStore";
 import { Play, Braces, Download, GitBranch, Folder, Loader2, Settings, Bot, Workflow, Copy } from "lucide-react";
 import { toast } from "@/core/components/ui/sonner";
 import { Kbd } from "@/core/components/ui/kbd";
@@ -145,9 +146,7 @@ const StartScreen = () => {
   };
 
   const openSettings = () => {
-    const existing = mainTabs?.tabs?.find((t: any) => t.type === "settings");
-    if (existing) activateTab({ panelId: "main", tabId: existing.id });
-    else addPanelTab({ panelId: "main", tab: { id: crypto.randomUUID(), type: "settings", title: "Settings", source: null } });
+    openSettingsModal();
   };
 
   const copy = (text: string, label: string) => {

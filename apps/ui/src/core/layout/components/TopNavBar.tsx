@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import logo from "@/assets/logo-dark.png";
 import { usePluginStore } from "@/plugins";
 import { useWhatsNewStore } from "@/core/whats-new/whatsNewStore";
+import { openSettingsModal } from "@/core/stores/settingsModalStore";
 
 interface TopNavBarProps {
   onShowAbout?: () => void;
@@ -51,18 +52,7 @@ export const TopNavBar = ({ onShowAbout }: TopNavBarProps) => {
 
 
   const handleOpenSettings = () => {
-    const existing = mainTabs?.tabs?.find((t) => t.type === "settings");
-    if (existing) {
-      // Focus the existing Settings tab
-      activateTab({ panelId: "main", tabId: existing.id });
-      return;
-    }
-
-    // Tab not open - open it now
-    addPanelTab({
-      panelId: "main",
-      tab: { id: crypto.randomUUID(), type: "settings", title: "Settings", source: null },
-    });
+    openSettingsModal();
   };
 
   const [isMaximized,setIsMaximized] = useState(false);

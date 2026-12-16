@@ -1075,44 +1075,20 @@ export const SettingsScreen = () => {
     setRetentionDraft(null);
   }, [settings?.history?.retention_days]);
 
-  // Scroll listener to update active section based on scroll position
-  useEffect(() => {
-    if(loading || !settings) return;
-    const container = contentRef.current;
-    if (!container) return;
-
-    const handleScroll = () => {
-      const containerTop = container.getBoundingClientRect().top;
-      let active = sections[0].id;
-      for (const section of sections) {
-        if (!section.ref.current) continue;
-        const rect = section.ref.current.getBoundingClientRect();
-        if (rect.top <= containerTop + 80) {
-          active = section.id;
-        }
-      }
-      setActiveSection(active);
-    };
-
-    container.addEventListener('scroll', handleScroll, { passive: true });
-    return () => container.removeEventListener('scroll', handleScroll);
-  }, [sections,loading,settings]);
-
   if (loading || !settings) {
     return <div className="h-full w-full flex items-center justify-center text-comment">Loading settings…</div>;
   }
 
-  const scrollToSection = (sectionId: string) => {
-    const section = sections.find(s => s.id === sectionId);
-    if (section?.ref.current && contentRef.current) {
-      const container = contentRef.current;
-      const containerRect = container.getBoundingClientRect();
-      const elementRect = section.ref.current.getBoundingClientRect();
-      const offset = elementRect.top - containerRect.top + container.scrollTop - 24;
-      container.scrollTo({ top: offset, behavior: 'smooth' });
-      setActiveSection(sectionId);
-    }
+  // Show only the selected section; selecting one also clears any active search
+  const selectSection = (sectionId: string) => {
+    setSearchQuery("");
+    setActiveSection(sectionId);
+    contentRef.current?.scrollTo({ top: 0 });
   };
+
+  // While searching, show every section so matches across sections stay visible
+  const sectionClass = (id: string) =>
+    `mb-10${searchQuery || activeSection === id ? "" : " hidden"}`;
 
   // Search filter logic
   const matchesSearch = (text: string) => {
@@ -1474,7 +1450,7 @@ export const SettingsScreen = () => {
           {sections.filter((s) => s.id !== "plugins" || pluginSections.length > 0).map((section) => (
             <button
               key={section.id}
-              onClick={() => scrollToSection(section.id)}
+              onClick={() => selectSection(section.id)}
               className={`w-full flex items-center gap-2.5 px-2.5 py-[7px] rounded-md text-[13px] transition-colors ${
                 activeSection === section.id
                   ? "font-medium bg-panel/60"
@@ -1511,7 +1487,7 @@ export const SettingsScreen = () => {
         <div className="max-w-[640px] mx-auto px-8 py-6">
 
           {/* ── General ──────────────────────────────────────────── */}
-          <section ref={generalRef} data-section="general" className="mb-10">
+          <section ref={generalRef} data-section="general" className={sectionClass("general")}>
             <h2 className="text-lg font-semibold text-text mb-4">General</h2>
 
             <Card>
@@ -1661,7 +1637,7 @@ export const SettingsScreen = () => {
           </section>
 
           {/* ── Appearance ───────────────────────────────────────── */}
-          <section ref={appearanceRef} data-section="appearance" className="mb-10">
+          <section ref={appearanceRef} data-section="appearance" className={sectionClass("appearance")}>
             <h2 className="text-lg font-semibold text-text mb-4">Appearance</h2>
 
             <Card>
@@ -1844,7 +1820,7 @@ export const SettingsScreen = () => {
           </section>
 
           {/* ── Editor ───────────────────────────────────────────── */}
-          <section ref={editorRef} data-section="editor" className="mb-10">
+          <section ref={editorRef} data-section="editor" className={sectionClass("editor")}>
             <h2 className="text-lg font-semibold text-text mb-4">Editor</h2>
 
             <Card>
@@ -1936,7 +1912,7 @@ export const SettingsScreen = () => {
           </section>
 
           {/* ── Network ──────────────────────────────────────────── */}
-          <section ref={networkRef} data-section="network" className="mb-10">
+          <section ref={networkRef} data-section="network" className={sectionClass("network")}>
             <h2 className="text-lg font-semibold text-text mb-4">Network</h2>
 
             <Card>
@@ -2065,7 +2041,7 @@ export const SettingsScreen = () => {
           </section>
 
           {/* ── Integrations ─────────────────────────────────────── */}
-          <section ref={integrationsRef} data-section="integrations" className="mb-10">
+          <section ref={integrationsRef} data-section="integrations" className={sectionClass("integrations")}>
             <h2 className="text-lg font-semibold text-text mb-4">Integrations</h2>
 
             {/* Terminal / Nerd Font */}
@@ -2185,7 +2161,7 @@ export const SettingsScreen = () => {
           </section>
 
           {/* ── AI Skills ────────────────────────────────────────── */}
-          <section ref={aiSkillsRef} data-section="ai-skills" className="mb-10">
+          <section ref={aiSkillsRef} data-section="ai-skills" className={sectionClass("ai-skills")}>
             <h2 className="text-lg font-semibold text-text mb-4">AI Skills</h2>
 
             {matchesSearch("AI skills claude codex voiden skill enable") && (
@@ -2218,7 +2194,7 @@ export const SettingsScreen = () => {
           </section>
 
           {/* ── Developer ────────────────────────────────────────── */}
-          <section ref={developerRef} data-section="developer" className="mb-10">
+          <section ref={developerRef} data-section="developer" className={sectionClass("developer")}>
             <h2 className="text-lg font-semibold text-text mb-4">Developer</h2>
 
             <Card>
@@ -2239,7 +2215,7 @@ export const SettingsScreen = () => {
           </section>
 
           {/* ── Updates ──────────────────────────────────────────── */}
-          <section ref={updatesRef} data-section="updates" className="mb-10">
+          <section ref={updatesRef} data-section="updates" className={sectionClass("updates")}>
             <h2 className="text-lg font-semibold text-text mb-4">Updates</h2>
 
             <Card>
@@ -2302,7 +2278,7 @@ export const SettingsScreen = () => {
 
           {/* ── Plugins ──────────────────────────────────────────── */}
           {pluginSections.length > 0 && (
-            <section ref={pluginsRef} data-section="plugins" className="mb-10">
+            <section ref={pluginsRef} data-section="plugins" className={sectionClass("plugins")}>
               <h2 className="text-lg font-semibold text-text mb-4">Plugins</h2>
               <div className="space-y-4">
                 {pluginSections.map((section) => (
@@ -2319,7 +2295,7 @@ export const SettingsScreen = () => {
           )}
 
           {/* ── Keyboard ─────────────────────────────────────────── */}
-          <section ref={keyboardRef} data-section="keyboard" className="mb-10">
+          <section ref={keyboardRef} data-section="keyboard" className={sectionClass("keyboard")}>
             <h2 className="text-lg font-semibold text-text mb-4">Keyboard Shortcuts</h2>
 
             {keyboardShortcuts.map((group) => {

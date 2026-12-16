@@ -27,6 +27,7 @@ import { useState, useRef, useEffect } from "react";
 import { useGetPanelTabs, useAddPanelTab, useActivateTab } from "@/core/layout/hooks";
 import type { Tab } from "../../../../../electron/src/shared/types";
 import { useSettings } from "@/core/settings/hooks/useSettings";
+import { openSettingsModal } from "@/core/stores/settingsModalStore";
 
 interface MenuItem {
   label?: string;
@@ -69,15 +70,7 @@ export const HamburgerMenu = ({ onShowAbout }: HamburgerMenuProps) => {
   }, [isOpen]);
 
   const handleOpenSettings = () => {
-    const existing = mainTabs?.tabs?.find((t: Tab) => t.type === "settings");
-    if (existing) {
-      activateTab({ panelId: "main", tabId: existing.id });
-    } else {
-      addPanelTab({
-        panelId: "main",
-        tab: { id: crypto.randomUUID(), type: "settings", title: "Settings", source: null },
-      });
-    }
+    openSettingsModal();
     setIsOpen(false);
   };
 

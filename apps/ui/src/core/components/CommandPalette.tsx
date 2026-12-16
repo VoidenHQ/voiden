@@ -22,6 +22,7 @@ import { useRevealInExplorerStore } from '@/core/stores/revealInExplorerStore';
 import { openProjectSetup } from '@/core/onboarding/projectSetup';
 import { useSidebarTabsPosition } from '@/core/stores/sidebarTabsPosition';
 import { showGettingStartedChecklist, showTips } from '@/core/onboarding/gettingStartedStore';
+import { openSettingsModal } from "@/core/stores/settingsModalStore";
 
 interface CommandPaletteProps {
   isFocused: boolean;
@@ -390,10 +391,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isFocused, mode,
       description: 'Open application settings',
       icon: <Settings size={16} className="text-accent" />,
       action: () => {
-        addPanelTab({
-          panelId: 'main',
-          tab: { id: crypto.randomUUID(), type: 'settings', title: 'Settings', source: null },
-        });
+        openSettingsModal();
         onBlur();
       },
     },

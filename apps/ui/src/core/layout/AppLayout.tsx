@@ -29,6 +29,8 @@ import { mountVariableValueTooltip, unmountVariableValueTooltip } from "@/core/e
 import { usePanelStore } from "@/core/stores/panelStore";
 import { useSidebarTabsPosition } from "@/core/stores/sidebarTabsPosition";
 import { isMac } from "@/core/lib/utils";
+import { openSettingsModal } from "@/core/stores/settingsModalStore";
+import { SettingsModal } from "@/core/settings/components/SettingsModal";
 
 /** Set once the fresh-install Start tab has been opened, so it's opened only once per launch. */
 let freshInstallHandled = false;
@@ -414,23 +416,7 @@ export const AppLayout = () => {
 
   // Handle menu events
   useElectronEvent("menu:open-settings", () => {
-    // Check if settings tab is already open
-    const settingsTab = panelTabs?.tabs?.find((tab: Tab) => tab.type === "settings");
-
-    if (settingsTab) {
-      // Tab already exists - just activate it
-      activateTab({
-        panelId: "main",
-        tabId: settingsTab.id,
-      });
-      return;
-    }
-
-    // Tab not open - open it now
-    addPanelTab({
-      panelId: "main",
-      tab: { id: crypto.randomUUID(), type: "settings", title: "Settings", source: null },
-    });
+    openSettingsModal();
   });
 
   useElectronEvent("menu:check-updates", async () => {
@@ -569,6 +555,7 @@ export const AppLayout = () => {
       />
 
       {/* About Modal */}
+      <SettingsModal />
       <AboutModal isOpen={isAboutModalOpen} onClose={() => setIsAboutModalOpen(false)} />
 
       {/* In-app Unsaved Changes / Project Locked confirmation, shown when closing a dirty tab */}

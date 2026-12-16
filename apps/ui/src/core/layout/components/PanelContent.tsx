@@ -40,6 +40,7 @@ import { voidenExtensions } from "@/core/editors/voiden/extensions";
 import { prosemirrorToMarkdown } from "@/core/file-system/hooks";
 import { confirmAndSaveTab } from "@/core/stores/unsavedChangesDialogStore";
 import { BinaryFilePreview } from "./BinaryFilePreview";
+import { openSettingsModal } from "@/core/stores/settingsModalStore";
 
 // Stable fallback so the `activeEditor` selector below can bail out to a
 // reference-equal value (see its useCallback) instead of a fresh object,
@@ -337,16 +338,7 @@ const EmptyPanel = () => {
   }, []);
 
   const handleOpenSettings = () => {
-    const existing = mainTabs?.tabs?.find((t: any) => t.type === "settings");
-    if (existing) {
-      activateTab({ panelId: "main", tabId: existing.id });
-      return;
-    }
-
-    addPanelTab({
-      panelId: "main",
-      tab: { id: crypto.randomUUID(), type: "settings", title: "Settings", source: null },
-    });
+    openSettingsModal();
   };
 
   const shortcuts = [
