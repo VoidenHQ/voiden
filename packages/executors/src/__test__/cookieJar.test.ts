@@ -212,6 +212,31 @@ describe('Domain naming the request host itself', () => {
   })
 })
 
+describe('cookies saved by an earlier build for a domain that cannot cover subdomains', () => {
+  const legacy = (domain: string, hostOnly: boolean) => ({ name: 'sid', value: '1', domain, path: '/', expires: null, hostOnly })
+  const jarWith = (cookies: object[]) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'legacy-cookies-'))
+    fs.mkdirSync(path.join(root, '.voiden'))
+    fs.writeFileSync(path.join(root, COOKIES_FILE), JSON.stringify({ version: 1, enabled: true, environments: { 'default::': cookies } }))
+    return new FileJar(root, 'default::')
+  }
+
+  it.each(['github.io', 'co.uk', 'com', 'localhost', '127.0.0.1', 'myserver'])('reads %s as host-only', domain => {
+    expect(jarWith([legacy(domain, false)]).list()[0].hostOnly).toBe(true)
+  })
+
+  it('no longer sends such a cookie to a subdomain', () => {
+    const jar = jarWith([legacy('github.io', false)])
+    expect(jar.getCookies('https://alice.github.io/')).toEqual([])
+    expect(jar.getCookies('https://github.io/')).toEqual([{ name: 'sid', value: '1' }])
+  })
+
+  it('leaves a cookie that can cover subdomains alone', () => {
+    const jar = jarWith([legacy('example.com', false), legacy('alice.github.io', false), legacy('github.io', true)])
+    expect(jar.list().map(c => c.hostOnly)).toEqual([false, false, true])
+  })
+})
+
 describe('a domain that is a public suffix', () => {
   const set = (domain: string, extra: Record<string, unknown> = {}) =>
     applyCookieOperations([], [{ op: 'set', name: 'test', value: '1', domain, ...extra }])

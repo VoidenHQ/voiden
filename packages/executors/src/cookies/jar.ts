@@ -161,7 +161,7 @@ export function normalizeDomain(input: string): string {
  * an IP address, localhost or a one-word host has no registrable domain, so browsers refuse a
  * Domain attribute that names one and keep a cookie for that exact host only.
  */
-function canCoverSubdomains(domain: string): boolean {
+export function canCoverSubdomains(domain: string): boolean {
   try {
     return getPublicSuffix(domain, { ignoreError: true }) != null
   } catch {
