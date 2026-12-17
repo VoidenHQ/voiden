@@ -40,6 +40,11 @@ export function createVimPlugin(
 ): Plugin<VimState> {
   const vimState = defaultVimState()
   const isEnabled = options.isEnabled ?? (() => true)
+  // Whether this document view has focus. The block cursor is drawn from the selection, which
+  // outlives focus: a block with its own editor (JSON body, script) sits inside this view's DOM,
+  // so moving into it blurs the view while its selection stays put. Without this the old spot
+  // keeps a block cursor next to the real one.
+  let viewFocused = false
 
   return new Plugin<VimState>({
     key: vimPluginKey,
@@ -62,6 +67,8 @@ export function createVimPlugin(
     },
 
     view(editorView) {
+      viewFocused = editorView.hasFocus()
+
       // Create search bar element
       const searchBar = document.createElement('div')
       searchBar.className = 'vim-search-bar'
@@ -125,6 +132,22 @@ export function createVimPlugin(
 
     props: {
       handleDOMEvents: {
+        // Redraw when focus moves, so the block cursor follows it. An empty transaction changes
+        // nothing in the document, so it doesn't mark the tab as edited.
+        focus: (view: EditorView) => {
+          if (!viewFocused) {
+            viewFocused = true
+            if (isEnabled()) view.dispatch(view.state.tr)
+          }
+          return false
+        },
+        blur: (view: EditorView) => {
+          if (viewFocused) {
+            viewFocused = false
+            if (isEnabled()) view.dispatch(view.state.tr)
+          }
+          return false
+        },
         mouseup: (view: EditorView) => {
           if (!isEnabled()) return false
           setTimeout(() => {
@@ -183,7 +206,7 @@ export function createVimPlugin(
         const cursorPos = vimState.visualHead ?? state.selection.$head.pos
 
         if (vimState.mode !== 'insert' && vimState.mode !== 'replace') {
-          // Block cursor
+          // Block cursor, only in the view that has focus
           try {
             let $pos = state.doc.resolve(cursorPos)
             // If at document root (depth 0), find nearest textblock
@@ -193,7 +216,7 @@ export function createVimPlugin(
                 Selection.findFrom($pos, -1, true)
               if (sel) $pos = sel.$from
             }
-            if ($pos.depth > 0) {
+            if (viewFocused && $pos.depth > 0) {
               const lineEnd = $pos.end($pos.depth)
               if (cursorPos < lineEnd) {
                 decorations.push(

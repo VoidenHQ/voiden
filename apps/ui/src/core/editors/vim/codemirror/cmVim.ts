@@ -373,6 +373,15 @@ const focusTracker = EditorView.domEventHandlers({
     }
     return false
   },
+  // CodeMirror only re-evaluates its focus class (cm-focused) on its next update, and nothing
+  // forces one on blur. After j or k carries the cursor out of an embedded editor, the editor
+  // kept looking focused, with a live cursor beside the real one, for up to a second.
+  blur(_event, view) {
+    setTimeout(() => {
+      if (view.dom.isConnected && !view.hasFocus) view.update([])
+    }, 0)
+    return false
+  },
 })
 
 /** The one extension registered with Voiden. Cheap while Vim is off: an empty compartment. */
