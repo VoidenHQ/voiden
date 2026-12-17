@@ -19,6 +19,7 @@ import { exportToCsv } from './report/csv.js'
 import { exportToJunit } from './report/junit.js'
 import { exportToHtml } from './report/html.js'
 import { sendMailReport } from './report/mail.js'
+import { maskSecrets } from './report/maskSecrets.js'
 import { getCorePlugins, findPlugin, hasCoreRunner } from './plugins/registry.js'
 import { downloadCoreRunner } from './plugins/loader.js'
 import {
@@ -126,6 +127,7 @@ function printRunHeader(fileCount: number, pluginCount: number, iterationCount?:
 function buildJsonReport(
   results: RunEntry[],
   extra: { totalDurationMs?: number; activePlugins?: string[]; iterations?: IterationSummary } = {},
+  showSecrets = false,
 ) {
   const passed = results.filter(r => r.result.success).length
   return {
@@ -137,7 +139,7 @@ function buildJsonReport(
       ...extra,
     },
     // `iteration` is left out of the JSON when undefined (no --data file).
-    requests: results.map(({ file, iteration, result }) => ({ file, iteration, ...result })),
+    requests: (showSecrets ? results : maskSecrets(results)).map(({ file, iteration, result }) => ({ file, iteration, ...result })),
   }
 }
 
@@ -146,8 +148,9 @@ function printRunSummaryJson(
   totalMs: number,
   activePlugins: string[],
   iterations?: IterationSummary,
+  showSecrets = false,
 ): void {
-  const output = buildJsonReport(results, { totalDurationMs: totalMs, activePlugins, iterations })
+  const output = buildJsonReport(results, { totalDurationMs: totalMs, activePlugins, iterations }, showSecrets)
   console.log(JSON.stringify(output, null, 2))
 }
 
@@ -401,6 +404,11 @@ program
   .option('--stop-on-failure', 'Alias for --bail: stop on first failure, exit 1 (shell set -e friendly)')
   .option('--fail-on-error', 'Exit with code 1 if any request fails (runs all files first)')
   .option('--verbose', 'Print plugin and script logs')
+  .option('--mask <name>', 'Also hide the value of this header, query parameter or body field in all output (can be used multiple times). Authorization, Cookie, api_key, password and similar names are hidden already.', (val: string, memo: string[]) => {
+    memo.push(val)
+    return memo
+  }, [])
+  .option('--show-secrets', 'Do not hide tokens, API keys, cookies and passwords in the terminal, --json or --output-json. CSV, HTML, JUnit and email reports stay masked.')
   .option('--json', 'Output results as JSON (suppresses normal output — useful for CI pipelines)')
   .option('--no-session', 'Completely stateless run — no variables are loaded from disk, shared between files, or saved')
   .option('--no-cookies', 'Do not store cookies from responses or send stored ones')
@@ -513,6 +521,11 @@ program
       }
     }
 
+    if (opts.showSecrets && opts.outputJson && mailTo) {
+      console.error(chalk.red('  ✗  --show-secrets cannot be used when --output-json is attached to an email.'))
+      process.exit(EXIT_USAGE_ERROR)
+    }
+
     const runStart = Date.now()
     let anyFailed = false
     const allResults: RunEntry[] = []
@@ -610,6 +623,10 @@ program
       }
     }
 
+    for (const { result } of allResults) {
+      if (opts.mask.length) result.secretNames = [...(result.secretNames ?? []), ...opts.mask]
+    }
+
     // Save session results if not disabled
     if (opts.session) {
       appendSessionResults(allResults)
@@ -632,16 +649,18 @@ program
       : undefined
 
     if (opts.json) {
-      printRunSummaryJson(allResults, totalMs, activePlugins, iterationSummary)
+      printRunSummaryJson(allResults, totalMs, activePlugins, iterationSummary, opts.showSecrets)
     } else {
+      // Masked as one set, so a token from one request is also hidden where a later one repeats it.
+      const printable = opts.showSecrets ? allResults : maskSecrets(allResults)
       printRunHeader(resolvedFiles.length, activePlugins.length, iterationRows?.length)
       for (let i = 0; i < allResults.length; i++) {
-        const { file, iteration, result } = allResults[i]
+        const { file, iteration, result } = printable[i]
         const previous = allResults[i - 1]
         if (iteration !== undefined && (iteration !== previous?.iteration || file !== previous?.file && perFileIterations)) {
           printIterationHeader(iteration, allResults[i].iterationTotal ?? iterationCount, allResults[i].iterationName)
         }
-        printRequestResult(result, file, i + 1, allResults.length, opts.showReq ?? false, opts.showRes ?? false, opts.verbose ?? false)
+        printRequestResult(result, file, i + 1, allResults.length, opts.showReq ?? false, opts.showRes ?? false, opts.verbose ?? false, opts.showSecrets)
       }
       printRunSummary(allResults, totalMs, iterationSummary)
     }
@@ -681,7 +700,7 @@ program
     // ── Output JSON to file (before mail so it can be attached) ──────────────
     let savedJsonPath: string | undefined
     if (opts.outputJson) {
-      const jsonData = buildJsonReport(allResults, { totalDurationMs: totalMs, activePlugins, iterations: iterationSummary })
+      const jsonData = buildJsonReport(allResults, { totalDurationMs: totalMs, activePlugins, iterations: iterationSummary }, opts.showSecrets)
       try {
         mkdirSync(dirname(opts.outputJson), { recursive: true })
         writeFileSync(opts.outputJson, JSON.stringify(jsonData, null, 2) + '\n', 'utf-8')
@@ -801,7 +820,7 @@ const reportCmd = program
   .option('--show-res', 'Print response headers and body for each request')
   .option('--verbose', 'Print plugin and script logs')
   .action((opts) => {
-    const results = loadSessionResults()
+    const results = maskSecrets(loadSessionResults())
     if (results.length === 0) {
       console.error(chalk.red('  ✗  No results found in session. Run some .void files first.'))
       return

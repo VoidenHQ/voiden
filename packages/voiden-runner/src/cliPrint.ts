@@ -8,6 +8,7 @@
  * identical output — one implementation, not two copies that can drift.
  */
 import chalk from 'chalk'
+import { maskSecrets } from './report/maskSecrets.js'
 import { basename } from 'path'
 import type { RunResult, RunEntry, CliReportEntry } from './types.js'
 import type { IterationSummary } from './iterationRun.js'
@@ -96,7 +97,10 @@ export function printRequestResult(
   showReq: boolean,
   showRes: boolean,
   verbose: boolean,
+  /** Print tokens, API keys, cookies and passwords as they are. Off by default: terminal output often ends up in shared CI logs. */
+  showSecrets = false,
 ): void {
+  if (!showSecrets) result = maskSecrets([{ file: filePath, result }])[0].result
   const icon = result.success ? chalk.green('  ✓') : chalk.red('  ✗')
   const counter = chalk.gray(`[${index}/${total}]`)
   const fileName = chalk.bold(basename(filePath))

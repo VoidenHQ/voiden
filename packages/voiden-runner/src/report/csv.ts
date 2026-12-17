@@ -1,6 +1,7 @@
 import { writeFileSync, statSync, existsSync, mkdirSync } from 'fs'
 import { join, resolve, dirname } from 'path'
 import type { RunEntry, CliReportEntry } from '../types.js'
+import { maskSecrets } from './maskSecrets.js'
 
 function resolveOutputPath(input: string): string {
   const abs = resolve(input)
@@ -49,6 +50,7 @@ export function exportToCsv(
   results: RunEntry[],
   outputPath: string,
 ): string {
+  results = maskSecrets(results)
   outputPath = resolveOutputPath(outputPath)
   // Results from a --data run get an Iteration column right after File.
   const iterated = results.some(r => r.iteration !== undefined)

@@ -20,6 +20,9 @@
 import { readFileSync, writeFileSync } from 'fs'
 import { randomUUID } from 'crypto'
 import YAML from 'yaml'
+import { parseVoidFile } from '@voiden/executors'
+import { maskSecrets } from './report/maskSecrets.js'
+import { apiKeyNames } from './runner.js'
 import type { RunResult } from './types.js'
 
 const MAX_BODY_CHARS = 20_000
@@ -78,6 +81,9 @@ function scanFences(content: string): FenceMatch[] {
 
 /** Build a fenced `response` block's raw text for the given result. */
 export function buildResponseBlockText(result: RunResult, requestUid: string): string {
+  // .void files get committed, so no secrets in them. Masked before the body is
+  // cut, or a secret straddling the cut would no longer match.
+  result = maskSecrets([{ file: '', result }])[0].result
   let body = result.body
   let truncated = false
   if (typeof body === 'string' && body.length > MAX_BODY_CHARS) {
@@ -141,7 +147,9 @@ export function upsertResponseBlock(filePath: string, requestUid: string, result
       && f.start < sectionEnd,
   )
 
-  const blockText = buildResponseBlockText(result, requestUid)
+  // The result comes back from an MCP client, which may have dropped secretNames.
+  const secretNames = [...(result.secretNames ?? []), ...(apiKeyNames(parseVoidFile(content), {}, {}) ?? [])]
+  const blockText = buildResponseBlockText({ ...result, secretNames }, requestUid)
   const blockWithHeading = RESPONSE_HEADING + '\n\n' + blockText
 
   let newContent: string

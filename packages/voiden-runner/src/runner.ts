@@ -208,6 +208,15 @@ function blocksToDoc(blocks: any[]): any {
   return { type: 'doc', content: blocks }
 }
 
+/** The header or query name of an API key auth block. It is user-chosen (`X-Acme`), so output masking cannot guess it. */
+export function apiKeyNames(blocks: any[], env: Record<string, string>, runtimeVars: Record<string, any>): string[] | undefined {
+  const auth = blocks.filter((b: any) => b.type === 'auth' && b.attrs?.authType === 'apiKey')
+  const names = tableRows(auth, 'auth')
+    .filter((row) => row.key === 'key' && row.value)
+    .map((row) => fillVarsForDisplay(row.value, env, runtimeVars))
+  return names.length ? names : undefined
+}
+
 // ─── PipelineResponse → RunResult ────────────────────────────────────────────
 
 /**
@@ -479,6 +488,7 @@ export async function runVoidFile(
     // results when the pipeline catches the error internally (e.g. unresolved
     // {{KEY}} → invalid URL → fetch fails before requestMeta is populated).
     const raw = extractRawRequest(normalizedBlocks)
+    const secretNames = apiKeyNames(normalizedBlocks, env, runtimeVars)
 
     // 4. Run the full pipeline via the shared orchestrator.
     //    The pipeline executor catches network errors internally and returns a
@@ -492,6 +502,7 @@ export async function runVoidFile(
         label: section.label,
         result: {
           protocol:       'rest',
+          secretNames,
           method:         raw.method,
           url:            fillVarsForDisplay(raw.url, env, runtimeVars),
           success:        false,
@@ -505,6 +516,7 @@ export async function runVoidFile(
     }
 
     const runResult = toRunResult(response, response.url ?? '', startMs)
+    if (secretNames) runResult.secretNames = secretNames
 
     // If the request failed before it was sent (empty URL / no requestMeta),
     // fill in the raw block values so the CLI can show what was attempted.
