@@ -156,6 +156,19 @@ export function normalizeDomain(input: string): string {
   }
 }
 
+/**
+ * Whether a cookie for this name can cover its subdomains. A public suffix (github.io, co.uk, com),
+ * an IP address, localhost or a one-word host has no registrable domain, so browsers refuse a
+ * Domain attribute that names one and keep a cookie for that exact host only.
+ */
+function canCoverSubdomains(domain: string): boolean {
+  try {
+    return getPublicSuffix(domain, { ignoreError: true }) != null
+  } catch {
+    return false
+  }
+}
+
 function expiryDate(name: string, expires: string): string {
   const date = new Date(expires)
   if (Number.isNaN(date.getTime())) throw new Error(`Cannot set cookie "${name}": "${expires}" is not a date`)
@@ -207,8 +220,9 @@ export function applyCookieOperations(
       secure: operation.secure === true,
       httpOnly: operation.httpOnly === true,
       ...(operation.sameSite ? { sameSite: operation.sameSite } : {}),
-      // A domain given explicitly covers subdomains, as the Domain attribute does.
-      hostOnly: operation.hostOnly ?? operation.domain === undefined,
+      // A domain given explicitly covers subdomains, as the Domain attribute does, unless the name
+      // is one that cannot have any. The list says "Includes subdomains" for hostOnly: false.
+      hostOnly: (operation.hostOnly ?? operation.domain === undefined) || !canCoverSubdomains(domain),
     }
     result = [...result.filter(existing => !sameCookie(existing, cookie)), cookie]
   }

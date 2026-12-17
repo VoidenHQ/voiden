@@ -212,6 +212,41 @@ describe('Domain naming the request host itself', () => {
   })
 })
 
+describe('a domain that is a public suffix', () => {
+  const set = (domain: string, extra: Record<string, unknown> = {}) =>
+    applyCookieOperations([], [{ op: 'set', name: 'test', value: '1', domain, ...extra }])
+
+  // Browsers refuse a Domain that is a public suffix, so such a cookie cannot cover subdomains.
+  // The cookie list says "Includes subdomains" for hostOnly: false, which would then be untrue.
+  it.each(['github.io', '.github.io', 'co.uk', 'com'])('is stored for %s only, not for its subdomains', (domain) => {
+    const [cookie] = set(domain)
+    expect(cookie.hostOnly).toBe(true)
+  })
+
+  it('overrides an explicit hostOnly: false, which it cannot honour', () => {
+    expect(set('github.io', { hostOnly: false })[0].hostOnly).toBe(true)
+  })
+
+  it('does not send the cookie to a subdomain', () => {
+    const cookies = set('github.io', { hostOnly: false })
+    expect(matchCookies(cookies, 'https://alice.github.io/')).toEqual([])
+    expect(matchCookies(cookies, 'https://github.io/').map(c => c.name)).toEqual(['test'])
+  })
+
+  it.each(['localhost', '127.0.0.1', 'myserver'])('keeps a host with no registrable part (%s) host-only too', (domain) => {
+    expect(set(domain)[0].hostOnly).toBe(true)
+  })
+
+  it.each(['example.com', 'alice.github.io', 'a.example.co.uk'])('still covers subdomains of %s', (domain) => {
+    expect(set(domain)[0].hostOnly).toBe(false)
+    expect(set(domain, { hostOnly: false })[0].hostOnly).toBe(false)
+  })
+
+  it('still lets an exact host be limited to itself', () => {
+    expect(set('example.com', { hostOnly: true })[0].hostOnly).toBe(true)
+  })
+})
+
 describe('values that cannot go in a Cookie header', () => {
   const set = (name: string, value: string) =>
     applyCookieOperations([], [{ op: 'set', name, value, domain: 'a.test' }])
