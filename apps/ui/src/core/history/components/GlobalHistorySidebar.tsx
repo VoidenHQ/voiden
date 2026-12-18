@@ -5,6 +5,8 @@ import { useHistoryStore } from '../historyStore';
 import { readAllHistory, clearAllHistory, removeEntriesFromHistory, checkAttachmentChanges, AttachmentChange } from '../historyManager';
 import { FileAttachmentMeta, HistoryEntryWithFile } from '../types';
 import { getProjectPathFn, importCurlFn } from '../pipelineHooks';
+import { prepareEnvironmentForEntry } from '../replayEnvironment';
+import { useSwitchEnvironment } from '../useSwitchEnvironment';
 import { buildCurlForEntry, getHistoryRenderer, buildVoidFileForEntry, useEditorEnhancementStore, subscribePluginEvent } from '@/plugins';
 import { historyAdapterRegistry } from '../adapterRegistry';
 import { getSchema } from '@tiptap/core';
@@ -744,7 +746,10 @@ export const GlobalHistorySidebar: React.FC = () => {
     }
   }, []);
 
+  const switchEnvironment = useSwitchEnvironment();
+
   const handleReplay = useCallback(async (entry: HistoryEntryWithFile) => {
+    if (!(await prepareEnvironmentForEntry(entry, 'replay', switchEnvironment, toast.info))) return;
     await guardAttachments(entry, async () => {
       try {
         const base = entry.filePath
@@ -760,9 +765,10 @@ export const GlobalHistorySidebar: React.FC = () => {
         await importCurlFn(title, curl);
       } catch { }
     });
-  }, [guardAttachments]);
+  }, [guardAttachments, switchEnvironment]);
 
   const handleCopy = useCallback(async (entry: HistoryEntryWithFile) => {
+    if (!(await prepareEnvironmentForEntry(entry, 'copy', switchEnvironment))) return;
     await guardAttachments(entry, async () => {
       try {
         // History stores {{NAME}}; fill the values in here so the copied command runs in a terminal. Replay must not.
@@ -773,7 +779,7 @@ export const GlobalHistorySidebar: React.FC = () => {
         setTimeout(() => setCopiedId(null), 1500);
       } catch { }
     });
-  }, [guardAttachments]);
+  }, [guardAttachments, switchEnvironment]);
 
   const handleToggleSelect = useCallback((id: string) => {
     setSelectedIds((prev) => {

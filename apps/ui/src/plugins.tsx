@@ -1338,6 +1338,8 @@ export const createPlugin = (
           };
           // Plugins save when a session ends (WebSocket, gRPC), so this is the file's commit at that point.
           entry.git ??= await captureFileRevision(filePath);
+          const { captureEnvironment } = await import('@/core/history/replayEnvironment');
+          entry.env ??= await captureEnvironment();
           const updated = await appendToHistory(projectPath, filePath, entry, retentionDays);
           const store = useHistoryStore.getState();
           if (store.currentFilePath === filePath) {

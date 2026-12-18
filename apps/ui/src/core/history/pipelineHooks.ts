@@ -13,6 +13,7 @@ import { useHistoryStore } from './historyStore';
 import { appendToHistory } from './historyManager';
 import { historyAdapterRegistry } from './adapterRegistry';
 import { captureFileRevision } from './fileRevision';
+import { captureEnvironment } from './replayEnvironment';
 import { stringifyJsonSafe } from '@/core/request-engine/parseJsonSafe';
 
 /**
@@ -210,6 +211,8 @@ export async function postProcessingHistoryHook(context: any): Promise<void> {
     }
 
     entry = await restoreVariableNames(entry, requestState, filePath);
+    const env = await captureEnvironment();
+    if (env) entry.env = env;
 
     const git = await settleGitLookup(gitLookup);
     if (git) entry.git = git;

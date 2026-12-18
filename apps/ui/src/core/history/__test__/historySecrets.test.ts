@@ -22,7 +22,10 @@ describe('history does not persist resolved variable values', () => {
         },
         utils: { pathJoin: async (...parts: string[]) => parts.join('/') },
         git: { updateGitignore: async () => {} },
-        env: { replaceVariables: async (t: string) => resolve(t) },
+        env: {
+          replaceVariables: async (t: string) => resolve(t),
+          load: async () => ({ activeEnv: 'staging', activeProfile: null, data: {}, displayNames: {} }),
+        },
         userSettings: { get: async () => ({ history: { enabled: true, retention_days: 7 } }) },
       },
     };
@@ -59,6 +62,11 @@ describe('history does not persist resolved variable values', () => {
     expect(entry.request.headers[0].value).toBe('Bearer {{MY_TOKEN}}');
     expect(entry.request.body).toBe('{"token":"{{MY_TOKEN}}"}');
     expect(entry.response.headers[0].value).toBe('{{MY_TOKEN}}');
+  });
+
+  it('saves the name of the active environment, and no values from it', async () => {
+    const saved = await run();
+    expect(JSON.parse(saved).entries[0].env).toEqual({ name: 'staging', profile: 'default' });
   });
 
   it('plugin adapter that resolves variables itself', async () => {
