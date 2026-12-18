@@ -13,6 +13,11 @@ its version matches the Voiden desktop app it ships with.
   repeat in a file (no labels, or the same label twice), the later ones get ` #2`, ` #3`. Names that
   are already unique, and the JSON and CSV output, are unchanged. Saved sessions without labels
   still produce reports ([#660](https://github.com/VoidenHQ/voiden/issues/660)).
+- The HTML report (and the email report, which uses the same cards) no longer runs a failed
+  assertion's `(got ..., expected ...)` text off the edge of the card, where it was cut off. Long
+  values are shortened to 200 characters with `... (truncated)`, as the JUnit report already did,
+  and long values and assertion messages wrap inside the card, including on a narrow screen.
+  Short values look the same as before, and the JUnit, CSV, JSON and console output are unchanged.
 
 ## v2.5.1-beta.1 - 2026-12-15
 

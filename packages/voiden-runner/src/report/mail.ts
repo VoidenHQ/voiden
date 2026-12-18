@@ -1,5 +1,6 @@
 import { createTransport } from 'nodemailer'
 import type { RunResult, RunEntry, CliReportEntry } from '../types.js'
+import { fmtValue } from './format.js'
 
 export interface MailReportOptions {
   to: string
@@ -49,9 +50,10 @@ function assertionRows(entries: CliReportEntry[]): string {
     const color = e.passed ? '#7fd0b2'  : '#ee8da0'
     let extra = ''
     if (!e.passed && e.actual !== undefined && e.expected !== undefined) {
-      extra = ` <span style="color:#67728c">(got ${esc(JSON.stringify(e.actual))}, expected ${esc(e.operator ?? '==')} ${esc(JSON.stringify(e.expected))})</span>`
+      extra = ` <span style="color:#67728c">(got ${esc(fmtValue(e.actual))}, expected ${esc(e.operator ?? '==')} ${esc(fmtValue(e.expected))})</span>`
     }
-    return `<div style="padding:3px 0"><span style="color:${color}">${icon}</span>&nbsp;<span style="color:#e8eefc">${esc(e.message)}</span>${extra}</div>`
+    // A long value or message wraps inside the card instead of running off its edge.
+    return `<div style="padding:3px 0;overflow-wrap:anywhere;word-break:break-word"><span style="color:${color}">${icon}</span>&nbsp;<span style="color:#e8eefc">${esc(e.message)}</span>${extra}</div>`
   }).join('')
 
   return `

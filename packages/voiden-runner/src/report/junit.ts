@@ -2,6 +2,7 @@ import { writeFileSync, mkdirSync } from 'fs'
 import { dirname, isAbsolute, relative, sep } from 'path'
 import type { RunEntry, RunResult } from '../types.js'
 import { resolveReportPath } from './outputPath.js'
+import { fmtValue } from './format.js'
 
 // --- XML helpers ---
 
@@ -52,20 +53,6 @@ interface TestCase {
   classname: string
   durationMs: number
   outcome: Outcome
-}
-
-// Assertion values can be large (a whole response body) or sensitive, so they
-// are rendered compactly and capped.
-const MAX_VALUE_CHARS = 200
-
-function fmtValue(v: unknown): string {
-  let s: string
-  try {
-    s = JSON.stringify(v) ?? String(v)
-  } catch {
-    s = String(v)
-  }
-  return s.length > MAX_VALUE_CHARS ? `${s.slice(0, MAX_VALUE_CHARS)}... (truncated)` : s
 }
 
 function collectAssertions(result: RunResult): Assertion[] {
