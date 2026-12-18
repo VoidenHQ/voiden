@@ -726,7 +726,7 @@ export const HistorySidebar: React.FC = () => {
   const switchEnvironment = useSwitchEnvironment();
 
   const handleReplay = useCallback(async (entry: HistoryEntry) => {
-    if (!(await prepareEnvironmentForEntry(entry, 'replay', switchEnvironment, toast.info))) return;
+    if (!(await prepareEnvironmentForEntry(entry, switchEnvironment, toast.info))) return;
     await guardAttachments(entry, async () => {
       try {
         const base = activeSource
@@ -745,7 +745,6 @@ export const HistorySidebar: React.FC = () => {
   }, [activeSource, guardAttachments, switchEnvironment]);
 
   const handleCopy = useCallback(async (entry: HistoryEntry) => {
-    if (!(await prepareEnvironmentForEntry(entry, 'copy', switchEnvironment))) return;
     await guardAttachments(entry, async () => {
       try {
         // History stores {{NAME}}; fill the values in here so the copied command runs in a terminal. Replay must not.

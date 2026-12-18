@@ -6,7 +6,6 @@
 - History > Copy as cURL fills in the variables when you copy, so the command runs as is.
 - History entries save the name of the environment they ran in. Replay switches to that environment
   and says so; if it no longer exists, a warning offers to replay with the active one instead.
-  Copy as cURL asks which environment to use when they differ.
 
 ## Notes
 - Values shorter than 6 characters are not replaced.
