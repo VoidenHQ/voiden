@@ -765,8 +765,10 @@ export const GlobalHistorySidebar: React.FC = () => {
   const handleCopy = useCallback(async (entry: HistoryEntryWithFile) => {
     await guardAttachments(entry, async () => {
       try {
+        // History stores {{NAME}}; fill the values in here so the copied command runs in a terminal. Replay must not.
         const curl = buildCurlForEntry(entry, projectPath ?? undefined);
-        await navigator.clipboard.writeText(curl);
+        const resolved = await (window as any).electron?.env?.replaceVariables(curl, entry.filePath || undefined) ?? curl;
+        await navigator.clipboard.writeText(resolved);
         setCopiedId(entry.id);
         setTimeout(() => setCopiedId(null), 1500);
       } catch { }
