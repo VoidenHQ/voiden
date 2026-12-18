@@ -134,6 +134,8 @@ export interface PostProcessingContext {
   requestState: RestApiRequestState
   responseState: RestApiResponseState
   metadata: Record<string, any>
+  /** Resolves {{...}} placeholders the same way the request was resolved, where the caller provides it. */
+  replaceVariables?: (text: string) => Promise<string>
 }
 
 // ─── Hook system ──────────────────────────────────────────────────────────────
