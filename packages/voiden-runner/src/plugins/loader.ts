@@ -91,7 +91,7 @@ export async function downloadCoreRunner(pluginId: string, repo: string, assetNa
   // which then overrides the app's own enable/disable state — skip it for
   // background auto-installs the user never asked for.
   if (recordVersion) setPluginVersion(pluginId, version)
-  if (verbose) console.log(`  [plugins] Downloaded ${assetName}@${version} → ${destPath}`)
+  if (verbose) console.warn(`  [plugins] Downloaded ${assetName}@${version} → ${destPath}`)
   return true
 }
 
@@ -181,7 +181,7 @@ async function loadPlugin(
     const ctx = createHeadlessPluginContext(pluginName, verbose)
     await factory(ctx).onload()
 
-    if (verbose) console.log(`  [plugins] Loaded plugin: ${pluginName}`)
+    if (verbose) console.warn(`  [plugins] Loaded plugin: ${pluginName}`)
     return true
   } catch (err: any) {
     // Always surfaced, not gated behind --verbose (matching the "not
@@ -223,11 +223,11 @@ export async function loadEnabledPlugins(
   const corePlugins = await getCorePlugins()
   for (const def of corePlugins) {
     if (skipPlugins.has(def.name)) {
-      if (verbose) console.log(`  [plugins] Skipping plugin (--no-scripts): ${def.name}`)
+      if (verbose) console.warn(`  [plugins] Skipping plugin (--no-scripts): ${def.name}`)
       continue
     }
     if (!isCorePluginEnabled(def.name)) {
-      if (verbose) console.log(`  [plugins] Skipping disabled core plugin: ${def.name}`)
+      if (verbose) console.warn(`  [plugins] Skipping disabled core plugin: ${def.name}`)
       continue
     }
 
