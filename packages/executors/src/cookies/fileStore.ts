@@ -9,7 +9,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import {
-  applyCookieOperations, isExpired, matchCookies, storeResponseCookies,
+  applyCookieOperations, canCoverSubdomains, isExpired, matchCookies, normalizeDomain, storeResponseCookies,
   type CookieJarAdapter, type CookieOperation, type CookiePair, type SameSiteContext, type StoredCookie,
 } from './jar.js'
 
@@ -39,7 +39,15 @@ function readEnvironments(value: unknown): CookieFile['environments'] {
     key,
     (Array.isArray(list) ? list : [])
       .filter(c => typeof c?.name === 'string' && typeof c?.domain === 'string')
-      .map(c => ({ ...c, value: String(c.value ?? ''), path: typeof c.path === 'string' ? c.path : '/', expires: c.expires ?? null })),
+      .map(c => ({
+        ...c,
+        value: String(c.value ?? ''),
+        path: typeof c.path === 'string' ? c.path : '/',
+        expires: c.expires ?? null,
+        // Earlier builds saved a public suffix, IP or localhost as covering subdomains, which no
+        // browser allows, so such a cookie is read as the host-only cookie it always should have been.
+        hostOnly: c.hostOnly === false && !canCoverSubdomains(normalizeDomain(c.domain)) ? true : c.hostOnly,
+      })),
   ]))
 }
 
