@@ -1,4 +1,5 @@
 // extensionManager.ts
+import { isSafePathSegment, joinSafeSegment } from "../safePath";
 import { getRemoteExtensions } from "./extensionFetcher";
 import * as installer from "./extensionInstaller";
 import fs from "fs/promises";
@@ -202,7 +203,7 @@ export class ExtensionManager {
 
     // Delete OTA cache files and remove the version entry from the local manifest.
     const cacheDir = coreCacheDir();
-    const pluginCacheDir = path.join(cacheDir, pluginId);
+    const pluginCacheDir = joinSafeSegment(cacheDir, pluginId);
     if (existsSync(pluginCacheDir)) {
       await fs.rm(pluginCacheDir, { recursive: true, force: true });
     }
@@ -278,7 +279,7 @@ export class ExtensionManager {
     }
     const { manifest, main, skill, mainProcess, changelog } = await installer.getExtensionFiles(extension.repo, extension.version);
     const prepared = installer.prepareExtensionMain(main);
-    const installPath = path.join(communityDir(), extension.id);
+    const installPath = joinSafeSegment(communityDir(), extension.id);
     await fs.mkdir(installPath, { recursive: true });
     await fs.writeFile(path.join(installPath, "manifest.json"), manifest, "utf8");
     await fs.writeFile(path.join(installPath, "main.js"), prepared.main, "utf8");
@@ -414,6 +415,10 @@ export class ExtensionManager {
       throw new Error("manifest.json is not valid JSON");
     }
 
+    // The id becomes a folder name under the extensions directory.
+    if (manifest.id && !isSafePathSegment(manifest.id)) {
+      throw new Error(`Invalid extension id "${String(manifest.id).slice(0, 80)}": it must be a plain name, without / \\ or ..`);
+    }
     if (!manifest.id || !manifest.name || !manifest.version) {
       throw new Error("manifest.json must contain id, name, and version fields");
     }

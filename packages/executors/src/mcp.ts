@@ -43,18 +43,37 @@ export interface McpOperationResult {
  * overrides the caller's own authRequired:true — worst case, the user gets
  * "needs authorization" with no direct link instead of one.
  */
+const DISCOVERY_TIMEOUT_MS = 5000
+
+/** The value as an http(s) URL string, or undefined. The server supplies these, so nothing else is fetched or shown as a link. */
+function httpUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : undefined
+  } catch {
+    return undefined
+  }
+}
+
 async function discoverAuthorizeUrl(mcpUrl: string): Promise<string | undefined> {
   try {
-    const resourceMetaRes = await fetch(new URL('/.well-known/oauth-protected-resource', mcpUrl))
+    const resourceMetaRes = await fetch(new URL('/.well-known/oauth-protected-resource', mcpUrl), {
+      signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
+      redirect: 'error',
+    })
     if (!resourceMetaRes.ok) return undefined
     const resourceMeta = await resourceMetaRes.json()
-    const authServer = resourceMeta?.authorization_servers?.[0]
+    const authServer = httpUrl(resourceMeta?.authorization_servers?.[0])
     if (!authServer) return undefined
 
-    const authServerMetaRes = await fetch(new URL('/.well-known/oauth-authorization-server', authServer))
+    const authServerMetaRes = await fetch(new URL('/.well-known/oauth-authorization-server', authServer), {
+      signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
+      redirect: 'error',
+    })
     if (!authServerMetaRes.ok) return undefined
     const authServerMeta = await authServerMetaRes.json()
-    return authServerMeta?.authorization_endpoint || authServer
+    return httpUrl(authServerMeta?.authorization_endpoint) || authServer
   } catch {
     return undefined
   }

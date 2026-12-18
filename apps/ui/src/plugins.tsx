@@ -78,7 +78,8 @@ import { voidenExtensions as coreVoidenExtensions } from "@/core/editors/voiden/
 import { registerCustomVariableHighlighter, type CustomVariableHighlighterRule } from "@/core/editors/voiden/extensions/environmentHighlighter";
 import { expandLinkedBlocksInDoc } from "@/core/editors/voiden/utils/expandLinkedBlocks";
 import { useResponseStore } from "@/core/request-engine/stores/responseStore";
-import { replaceProcessVariablesInText } from "@/core/request-engine/runtimeVariables";
+import { replaceProcessVariablesInText, applyProcessVariables, evaluateCaptures, loadProcessVariables } from "@/core/request-engine/runtimeVariables";
+import { listVoidFiles, listFileRequests, prepareRequestFromFile, resolveProjectPath } from "@/core/request-engine/requestCatalog";
 import { hookRegistry, PipelineStage } from "@/core/request-engine/pipeline";
 import { clearHelpRegistry } from "@/core/help/helpRegistry";
 export type VoidBuilderHelpers = {
@@ -546,9 +547,10 @@ const exposedHelpers: Record<string, PluginHelpers> = {};
 
 // Global registry for linkable node types (for external file linking)
 // Core node types that are always linkable (not owned by any plugin)
-const coreLinkableNodeTypes = ['runtime-variables', 'paragraph', 'heading', 'codeBlock', 'blockquote'];
+const coreLinkableNodeTypes = ['runtime-variables', 'data', 'paragraph', 'heading', 'codeBlock', 'blockquote'];
 const coreNodeDisplayNames: Record<string, string> = {
   'runtime-variables': 'Runtime Variables',
+  data: 'Data',
   paragraph: 'Paragraph',
   heading: 'Heading',
   codeBlock: 'Code Block',
@@ -645,6 +647,11 @@ const coreBlockOutlineMeta: Record<string, BlockOutlineMeta> = {
     icon: "Variable",
     docsUrl: "https://docs.voiden.md/docs/core-features-section/variables/runtime-variables",
   },
+  data: {
+    label: "Data",
+    icon: "Table",
+    getPreview: (attrs) => (typeof attrs.source === "string" ? attrs.source : undefined),
+  },
 };
 
 // Core (non-plugin) block help content — registered the same way a plugin
@@ -732,7 +739,8 @@ if (typeof window !== 'undefined') {
     "@/core/request-engine/getRequestFromJson": { getTable, parseAuthNode, buildHeadersWithCookies, findNode, findNodes, createNewRequestObject, getRequest },
     "@/core/request-engine/stores/responseStore": { useResponseStore },
     "@/core/request-engine/requestOrchestrator": { requestOrchestrator },
-    "@/core/request-engine/runtimeVariables": { replaceProcessVariablesInText },
+    "@/core/request-engine/runtimeVariables": { replaceProcessVariablesInText, applyProcessVariables, evaluateCaptures, loadProcessVariables },
+    "@/core/request-engine/requestCatalog": { listVoidFiles, listFileRequests, prepareRequestFromFile, resolveProjectPath },
     "@/core/request-engine/pipeline": { hookRegistry, PipelineStage },
     "@/core/history/adapterRegistry": { historyAdapterRegistry },
     "@/core/stores/panelStore": { usePanelStore },

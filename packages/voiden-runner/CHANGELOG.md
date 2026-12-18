@@ -1,7 +1,79 @@
 # Changelog
 
-All notable changes to `@voiden/runner` are documented here. This package is
-versioned and released independently of the Voiden desktop app.
+All notable changes to `@voiden/runner` are documented here. From 2.5.1-beta.1
+its version matches the Voiden desktop app it ships with.
+
+## v2.5.1-beta.1 - 2026-12-15
+
+From this release the runner's version follows the Voiden app it ships with.
+Needs `@voiden/executors` 0.1.14.
+
+### Added
+- Cookie jar: cookies from `Set-Cookie` are stored and sent on later requests, as in the app.
+  In session mode they are saved to the project's `.voiden/cookies.json` (shared with the app);
+  with `--no-session` each file gets its own jar in memory. `--no-cookies` turns it off, and a
+  section's `cookie_jar: false` option skips it for one request
+  ([#657](https://github.com/VoidenHQ/voiden/issues/657)).
+- Scripts can call `voiden.sendRequest()`, read `voiden.cookies`, use
+  `voiden.variables.unset/clear()`, and remove headers with `voiden.request.headers.remove()`,
+  including the ones the runner adds itself (needs `voiden-scripting` 1.2.0).
+- Client certificates (mTLS) from `.voiden/certificates.yaml`, and AWS Signature V4 and Hawk auth
+  (with `voiden-advanced-auth` 2.0.11).
+- `run` reads a `.void` file's `data` block: the file runs once per row of the attached `.csv`,
+  `.json` or `.yaml` file, with no flag needed, the same as Run All in the app. Files without a
+  data block run once. `--data <file>` now replaces the files' own data blocks for that run. A data
+  block whose file is missing or invalid is reported as a failed run of that file
+  ([#656](https://github.com/VoidenHQ/voiden/issues/656)).
+- `planRunSteps` and `readFileDataRows` are exported from the library entry point, and
+  `summarizeIterations` takes a `perFile` flag to count each file's rows separately.
+
+### Changed
+- The data file parser moved to `@voiden/executors`, so the app and the runner share it. The
+  runner still re-exports it.
+- A data file's `name` column is now also a value (`{{data.name}}`), not only the row's label.
+  Use `__name__` for a label that isn't sent.
+- `run --data <file>`: data-driven runs. Every file runs once per row of a `.csv` (header row plus
+  one line per iteration), `.json` or `.yaml` (list of objects) data file, with the row's columns
+  available as `{{data.<column>}}`. Row values are kept apart from the environment, so `--env`,
+  `--profile` and `--env-var` work as before. Data files follow the Stitch plugin's rules: a `name`
+  (or `__name__`) column labels the row, a row with `"enabled": false` is skipped, and a
+  `{ name, variables: { … } }` row takes its values from `variables`. Runtime variables carry over
+  between iterations as they do between files, and `--bail` also skips the iterations that haven't
+  started. Results are grouped under `Iteration n/N` headings (with the row's label) and a
+  passed/failed iteration count in the summary; `--json`/`--output-json` add an `iteration` field
+  per request and `summary.iterations`, CSV reports get an `Iteration` column, and email reports
+  show the iteration on each request.
+- `parseIterationData`, `parseCsvIterationData`, `parseJsonIterationData`, `parseYamlIterationData`,
+  `iterationDataFormat`, `resolveDataVariables`, `loadIterationData`, `summarizeIterations`,
+  `printIterationHeader` and the `RunEntry`, `IterationRow`, `IterationDataFormat` and
+  `IterationSummary` types are exported from the library entry point, `runVoidFile` takes the
+  current row as its `data` option, and `printRunSummary` takes an optional iteration summary, so
+  the app's bundled `voiden run --data` shares the same implementation.
+- `--junit <path>` on `run` and `report generate`: export a JUnit XML report for CI test dashboards
+  (Jenkins, GitLab, GitHub Actions, etc.). One `<testsuite>` per `.void` file and one `<testcase>`
+  per request. A failed assertion is a `<failure>` listing its expected and actual values; a
+  network/runner error, or an unsuccessful response with no failed assertion, is an `<error>`
+  (an error takes precedence, so a test case is never counted as both). Request and response
+  headers and bodies are never written. Accepts a file path or a directory
+  (`voiden-report-<timestamp>.xml` is created inside it), like `--csv`.
+- `--html <path>` on `run` and `report generate`: write the same HTML report that `--mail` sends,
+  minus the email attachment footer, to a file, with the same path rules as `--csv`. Unlike
+  `--junit`, it includes request and response headers and bodies.
+- `--csv`, `--junit`, `--html` and `--output-json` can be combined in one run. Under `--json`, the
+  `--junit`/`--html` success messages are not printed, so stdout stays machine-readable.
+- When a request has assertions (assertion blocks or `voiden.assert`), they decide whether it
+  passes: an expected 404 with passing assertions passes, and a 200 with a failing assertion
+  fails. A script that throws fails the request.
+
+### Fixed
+- A plugin runner downloaded to `~/.voiden/extensions` is used only when it is not older than the
+  runner's bundled copy, so an old cached `voiden-scripting` no longer hides new script features.
+- Saved runtime variables are written even when a run empties them, so an unset or cleared
+  variable no longer comes back on the next run.
+- A network error shows its reason, and a request with an unresolved path parameter is not sent.
+- WebSocket requests and the first run without a network connection work.
+- An HTTP method typed in lower case (e.g. `patch`) is sent in upper case.
+- Durations are rounded, and a failed request shows its resolved URL.
 
 ## v2.3.0 - 2026-09-28
 

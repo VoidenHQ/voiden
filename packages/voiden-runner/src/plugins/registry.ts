@@ -15,10 +15,12 @@
 
 import { join } from 'path'
 import { homedir } from 'os'
-import { existsSync, statSync, readFileSync } from 'fs'
+import { existsSync, statSync } from 'fs'
 import { pathToFileURL } from 'url'
+import { getBundledRunnersDir, readBundledJson } from './bundledRunners.js'
 import { getRegistry, type RegistryEntry } from './registryCache.js'
 import { getInstalledVersion, isPluginUninstalled } from './store.js'
+import { isNewer } from './version.js'
 
 // ─── Runner paths (priority: bundled-at-build-time > user cache > download) ───
 const RUNNER_CACHE_DIR = join(homedir(), '.voiden', 'extensions')
@@ -33,21 +35,6 @@ function isValidRunnerFile(path: string): boolean {
   }
 }
 
-// Resolves the bundled-runners/ directory shipped inside the @voiden/runner
-// package itself (built by scripts/build-runners.mjs from plugins whose
-// plugin-registry entry has `bundled: true`). Two candidates: monorepo dev
-// layout vs. the npm-installed package layout.
-function getBundledRunnersDir(): string | null {
-  const candidates = [
-    join(new URL('.', import.meta.url).pathname, '../../../../packages/voiden-runner/bundled-runners'),
-    join(new URL('.', import.meta.url).pathname, '../../bundled-runners'),
-  ]
-  for (const dir of candidates) {
-    if (existsSync(dir)) return dir
-  }
-  return null
-}
-
 function getBundledRunnerPath(pluginId: string): string | null {
   const dir = getBundledRunnersDir()
   if (!dir) return null
@@ -57,14 +44,8 @@ function getBundledRunnerPath(pluginId: string): string | null {
 
 let bundledVersionsCache: Record<string, string> | undefined
 function getBundledVersions(): Record<string, string> {
-  if (bundledVersionsCache) return bundledVersionsCache
-  const dir = getBundledRunnersDir()
-  try {
-    bundledVersionsCache = dir ? JSON.parse(readFileSync(join(dir, 'versions.json'), 'utf-8')) : {}
-  } catch {
-    bundledVersionsCache = {}
-  }
-  return bundledVersionsCache!
+  bundledVersionsCache ??= readBundledJson<Record<string, string>>('versions.json') ?? {}
+  return bundledVersionsCache
 }
 
 /** Version of the copy currently bundled inside the package (not the latest registry version). */
@@ -81,7 +62,26 @@ export function getBundledVersion(pluginId: string): string | undefined {
  */
 export function getCoreRunnerVersion(pluginId: string): string | undefined {
   if (isPluginUninstalled(pluginId)) return undefined
-  return getInstalledVersion(pluginId) ?? getBundledVersion(pluginId)
+  return useCachedRunner(pluginId)
+    ? getInstalledVersion(pluginId) ?? getBundledVersion(pluginId)
+    : getBundledVersion(pluginId) ?? getInstalledVersion(pluginId)
+}
+
+/**
+ * Whether the downloaded copy in ~/.voiden/extensions should be loaded instead
+ * of the bundled one. The cache wins only when it is at least as new as the
+ * bundled copy, so `plugin update` can still supersede a bundled runner but an
+ * old download never hides a newer runner shipped with this package or the app.
+ * A cache with no recorded version loses to a bundled copy with a known one.
+ */
+function useCachedRunner(pluginId: string): boolean {
+  if (!isValidRunnerFile(getCoreRunnerPath(pluginId))) return false
+  if (!getBundledRunnerPath(pluginId)) return true
+  const bundledVersion = getBundledVersion(pluginId)
+  if (!bundledVersion) return true
+  const cachedVersion = getInstalledVersion(pluginId)
+  if (!cachedVersion) return false
+  return !isNewer(bundledVersion, cachedVersion)
 }
 
 export function getCoreRunnerPath(pluginId: string): string {
@@ -95,10 +95,9 @@ export function hasCoreRunner(pluginId: string): boolean {
 }
 
 export function getCoreRunnerImportUrl(pluginId: string): string {
-  // User cache (~/.voiden/extensions) takes priority over the bundled snapshot —
-  // mirrors Electron's OTA-cache-over-bundled resolution (seedBundledPluginsToCache /
-  // isOtaCached) — so `plugin update` can actually supersede a bundled runner.
-  if (isValidRunnerFile(getCoreRunnerPath(pluginId))) return pathToFileURL(getCoreRunnerPath(pluginId)).href
+  // A downloaded copy (~/.voiden/extensions) wins only when it is not older than
+  // the bundled one — see useCachedRunner.
+  if (useCachedRunner(pluginId)) return pathToFileURL(getCoreRunnerPath(pluginId)).href
   const bundled = getBundledRunnerPath(pluginId)
   if (bundled) return pathToFileURL(bundled).href
   return pathToFileURL(getCoreRunnerPath(pluginId)).href

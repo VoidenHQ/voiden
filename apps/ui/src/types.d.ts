@@ -522,6 +522,18 @@ declare global {
       fileLink: {
         exists: (absolutePath: string) => Promise<boolean>;
       };
+      dataBlock: {
+        /** Reads a data block's file with the runner's parser; `source` is project-relative. */
+        load: (
+          voidFilePath: string | undefined,
+          source: string,
+          limit?: number,
+          offset?: number,
+        ) => Promise<
+          | { ok: true; path: string; total: number; columns: string[]; rows: { name?: string; values: Record<string, string> }[] }
+          | { ok: false; error: string }
+        >;
+      };
       clientCertificates: {
         list: () => Promise<
           | { projectRoot: null }

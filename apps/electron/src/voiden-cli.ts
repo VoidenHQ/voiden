@@ -51,7 +51,7 @@
  *                          servers for two different purposes.
  */
 
-import { resolve } from 'node:path'
+import { resolve, join } from 'node:path'
 import { program } from 'commander'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
@@ -65,15 +65,35 @@ import {
 import {
   registerFixedTools,
   registerPluginManagementTools,
+  autoInstallMissingRunners,
+  setBundledRunnersDirs,
   runVoidFile,
   resolveFiles,
   loadEnabledPlugins,
   loadEnvFile,
+  loadIterationData,
+  planRunSteps,
+  summarizeIterations,
   printRequestResult,
   printRunSummary,
-  type RunResult,
+  printIterationHeader,
+  type IterationRow,
+  type RunEntry,
   type SelectedEnv,
 } from '@voiden/runner'
+
+// Where the packaged app keeps its plugin runners (forge.config.ts stages
+// them as the `bundled-runners` extraResource). This file runs from
+// resources/app.asar/.vite/build/, and process.resourcesPath isn't reliably
+// set under ELECTRON_RUN_AS_NODE, so derive it from __dirname as well. The
+// last candidate is the dev staging dir (apps/electron/bundled-runners).
+setBundledRunnersDirs(
+  [
+    (process as any).resourcesPath ? join((process as any).resourcesPath, 'bundled-runners') : '',
+    join(__dirname, '..', '..', '..', 'bundled-runners'),
+    join(__dirname, '..', '..', 'bundled-runners'),
+  ].filter(Boolean),
+)
 
 function resolveMcpTargets(opts: { claude?: boolean; codex?: boolean }): { claude: boolean; codex: boolean } {
   if (!opts.claude && !opts.codex) return { claude: true, codex: true }
@@ -145,17 +165,19 @@ program
     '    voiden run ./requests/\n' +
     '    voiden run ./ --env .env.staging --bail\n' +
     '    voiden run ./ --env .voiden/env-public.yaml --environment staging\n' +
+    '    voiden run ./ --data users.csv\n' +
     '    voiden run ./ --show-req --show-res\n\n' +
     '  For CSV export, mail reports, session state, and other power-user flags, use the ' +
     'standalone @voiden/runner package instead (voiden-runner run — same engine, more options).'
   )
   .option('-e, --env <path>', 'Path to a .env or .yaml file for variable substitution')
   .option('--environment <name>', 'Scope --env to one named environment in a multi-environment YAML file (e.g. "dev") instead of merging every environment in it together')
+  .option('--data <file>', 'Run every file once per row of a .csv, .json or .yaml data file, with that row\'s columns available as {{data.<column>}} variables, in place of the files\' own data blocks')
   .option('--show-req', 'Print sent request headers and body for each request')
   .option('--show-res', 'Print response headers and body for each request')
   .option('--bail', 'Stop immediately on the first failure and exit 1')
   .option('--json', 'Output results as JSON (suppresses normal output)')
-  .action(async (paths: string[], opts: { env?: string; environment?: string; showReq?: boolean; showRes?: boolean; bail?: boolean; json?: boolean }) => {
+  .action(async (paths: string[], opts: { env?: string; environment?: string; data?: string; showReq?: boolean; showRes?: boolean; bail?: boolean; json?: boolean }) => {
     const env: Record<string, string> = Object.fromEntries(
       Object.entries(process.env).filter(([, v]) => v !== undefined) as [string, string][],
     )
@@ -175,20 +197,37 @@ program
       process.exit(2)
     }
 
+    // --data: every file runs once per row, with the row's columns available
+    // as {{data.<column>}} — same as `voiden-runner run --data`. Without it,
+    // a file with a `data` block runs once per row of its own data file.
+    let iterationRows: IterationRow[] | undefined
+    if (opts.data) {
+      try {
+        iterationRows = loadIterationData(resolve(opts.data))
+      } catch (err: any) {
+        console.error(`  ✗  ${err.message}`)
+        process.exit(2)
+      }
+    }
+    const steps = await planRunSteps(files, iterationRows, process.cwd())
+    const perFileIterations = !iterationRows && steps.some((step) => step.iteration !== undefined)
+
     const activePlugins = await loadEnabledPlugins()
     const runtimeVars: Record<string, any> = {}
-    const summary: { file: string; label?: string; success: boolean; error?: string }[] = []
+    const summary: { file: string; iteration?: number; label?: string; success: boolean; error?: string }[] = []
     // Collected up front (not printed inline) so printRequestResult's
     // "[i/n]" counter reflects the real total — matches how `voiden-runner
     // run` itself prints, same shared function, same output either CLI.
-    const allResults: { file: string; result: RunResult }[] = []
+    const allResults: RunEntry[] = []
     const runStart = Date.now()
 
-    outer: for (const file of files) {
-      const { results } = await runVoidFile(file, { env, runtimeVars, activePlugins })
+    outer: for (const { file, row, iteration, iterationTotal, error } of steps) {
+      const results = error
+        ? [{ label: undefined, result: { protocol: 'unknown', url: '', success: false, durationMs: 0, error } }]
+        : (await runVoidFile(file, { env, data: row?.values, runtimeVars, activePlugins, projectRoot: process.cwd() })).results
       for (const { label, result } of results) {
-        summary.push({ file, label, success: result.success, error: result.error })
-        allResults.push({ file, result })
+        summary.push({ file, iteration, label, success: result.success, error: result.error })
+        allResults.push({ file, iteration, iterationTotal, iterationName: row?.name, result })
         if (!result.success && opts.bail) break outer
       }
     }
@@ -197,10 +236,18 @@ program
     if (opts.json) {
       console.log(JSON.stringify(summary, null, 2))
     } else {
-      allResults.forEach(({ file, result }, i) => {
+      allResults.forEach(({ file, iteration, iterationTotal, iterationName, result }, i) => {
+        const previous = allResults[i - 1]
+        if (iteration !== undefined && (iteration !== previous?.iteration || (perFileIterations && file !== previous?.file))) {
+          printIterationHeader(iteration, iterationTotal ?? 1, iterationName)
+        }
         printRequestResult(result, file, i + 1, allResults.length, opts.showReq ?? false, opts.showRes ?? false, false)
       })
-      printRunSummary(allResults, Date.now() - runStart)
+      printRunSummary(
+        allResults,
+        Date.now() - runStart,
+        iterationRows || perFileIterations ? summarizeIterations(allResults, perFileIterations) : undefined,
+      )
     }
     process.exit(failed > 0 ? 1 : 0)
   })
@@ -210,19 +257,27 @@ program
 program
   .command('mcp-stdio [path]', { hidden: true })
   .action(async (path: string | undefined) => {
+    // stdout is the JSON-RPC channel: anything else written there breaks
+    // strict MCP clients (#672). The SDK transport writes via
+    // process.stdout.write directly, so rerouting console output — ours and
+    // any plugin runner's — to stderr is safe.
+    console.log = console.error
+    console.info = console.error
+    console.debug = console.error
+
     const projectRoot = resolve(path ?? process.env.VOIDEN_PROJECT_ROOT ?? '.')
     const activePlugins = await loadEnabledPlugins()
     const runtimeVars: Record<string, any> = {}
     const selectedEnv: SelectedEnv = { vars: {} }
     const server = new McpServer({ name: 'voiden', version: '0.1.0' })
     registerFixedTools(server, projectRoot, runtimeVars, activePlugins, selectedEnv)
-    // This CLI is baked into the packaged app with no bundled-runners
-    // fallback of its own (see this file's header comment) — unlike the
-    // standalone voiden-runner CLI, a plugin missing from ~/.voiden/extensions
-    // has no other way to become available here. Give the agent a way to fix
-    // that itself instead of failing on a missing builder every time.
+    // Runners ship in the app's resources/bundled-runners (see forge.config.ts),
+    // so core plugins work out of the box. Anything still missing (a plugin
+    // that isn't bundled) is downloaded in the background below, and the
+    // agent can also install/update plugins itself via these tools.
     registerPluginManagementTools(server, activePlugins)
     await server.connect(new StdioServerTransport())
+    void autoInstallMissingRunners(activePlugins)
   })
 
 program.parseAsync(process.argv)

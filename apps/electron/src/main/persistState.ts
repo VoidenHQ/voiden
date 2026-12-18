@@ -1,4 +1,5 @@
 import { app } from "electron";
+import { joinSafeSegment } from "./safePath";
 import fs from "fs/promises";
 import path from "path";
 import { AppState, AppSettings, PanelElement } from "src/shared/types";
@@ -303,14 +304,14 @@ export async function saveAutosaveFile(
   content: string,
 ): Promise<void> {
   await ensureAutosaveDir();
-  const filePath = path.join(AUTOSAVE_DIR, `${tabId}.json`);
+  const filePath = joinSafeSegment(AUTOSAVE_DIR, tabId, ".json");
   await fs.writeFile(filePath, content, "utf8");
 }
 
 // Load autosaved file content
 export async function loadAutosaveFile(tabId: string): Promise<string | null> {
   try {
-    const filePath = path.join(AUTOSAVE_DIR, `${tabId}.json`);
+    const filePath = joinSafeSegment(AUTOSAVE_DIR, tabId, ".json");
     const content = await fs.readFile(filePath, "utf8");
     return content;
   } catch (err) {
@@ -321,7 +322,7 @@ export async function loadAutosaveFile(tabId: string): Promise<string | null> {
 // Delete autosaved file
 export async function deleteAutosaveFile(tabId: string): Promise<void> {
   try {
-    const filePath = path.join(AUTOSAVE_DIR, `${tabId}.json`);
+    const filePath = joinSafeSegment(AUTOSAVE_DIR, tabId, ".json");
     await fs.unlink(filePath);
   } catch (err) {
     // File doesn't exist or error deleting, ignore

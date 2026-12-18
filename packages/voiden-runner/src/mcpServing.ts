@@ -26,7 +26,7 @@ import { collectVoidFiles } from './discovery.js'
 import { upsertResponseBlock } from './resultBlock.js'
 import { loadEnabledPlugins } from './plugins/loader.js'
 import { planServedTools, registerToolsFromDecisions, getCommitSha, type ServeDecision } from './mcpToolCapability.js'
-import { parseVoidFile, groupBlocksIntoSections, resolveLinkedFiles, resolveLinkedBlocks } from '@voiden/executors'
+import { parseVoidFile, groupBlocksIntoSections, resolveLinkedFiles, resolveLinkedBlocks, readCookieFile } from '@voiden/executors'
 import type { RunResult } from './types.js'
 import { discoverEnvProfiles, resolveEnvProfile } from './envProfiles.js'
 import { z } from 'zod'
@@ -175,7 +175,10 @@ export function registerFixedTools(
         ...(envVars ?? {}),
       }
 
-      const result = await runVoidFile(resolved, { env, runtimeVars, sectionLabel, activePlugins, projectRoot })
+      // The project's cookie switch (Cookies screen) applies here too: off means no cookies
+      // are sent or kept. Read on every call so a change in the app takes effect at once.
+      const cookieJar = readCookieFile(projectRoot).enabled ? undefined : false as const
+      const result = await runVoidFile(resolved, { env, runtimeVars, sectionLabel, activePlugins, projectRoot, cookieJar })
       // Full results are returned either way; a failed section just flags the call
       // so the MCP client doesn't show it as a normal successful run.
       const anyFailed = result.results.some((r) => r.result?.success === false)

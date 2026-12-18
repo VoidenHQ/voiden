@@ -260,10 +260,26 @@ export function captureRuntimeVars(
 
 const PROCESS_RE = /\{\{\s*process\.([^}]+)\s*\}\}/g
 
+/**
+ * Look up a runtime variable by key, checking direct key match before nested dot-path traversal.
+ *
+ * @param vars Runtime variable map.
+ * @param keyPath Dotted or flat key after `process.`.
+ * @returns Resolved value or `undefined`.
+ */
+export function resolveProcessVarValue(vars: Record<string, any>, keyPath: string): any {
+  const trimmed = keyPath.trim()
+  if (!trimmed) return undefined
+  if (Object.prototype.hasOwnProperty.call(vars, trimmed)) {
+    return vars[trimmed]
+  }
+  return byPath(vars, trimmed)
+}
+
 function procReplace(text: string, vars: Record<string, any>): string {
   if (!text || typeof text !== 'string') return text
   return text.replace(PROCESS_RE, (match, path) => {
-    const v = byPath(vars, path.trim())
+    const v = resolveProcessVarValue(vars, path)
     return v !== undefined && v !== null
       ? (typeof v === 'object' ? JSON.stringify(v) : String(v))
       : match
@@ -274,7 +290,7 @@ function procReplacePreserve(text: string, vars: Record<string, any>): any {
   if (!text || typeof text !== 'string') return text
   const single = text.trim().match(/^\{\{\s*process\.([^}]+)\s*\}\}$/)
   if (single) {
-    const v = byPath(vars, single[1].trim())
+    const v = resolveProcessVarValue(vars, single[1])
     return v !== undefined && v !== null ? v : text
   }
   return procReplace(text, vars)

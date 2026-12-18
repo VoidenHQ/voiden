@@ -161,8 +161,9 @@ describe.skipIf(!hasOpenssl)('resolveClientCertificate (real certificates)', () 
     openssl('x509', '-req', '-in', 'server.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial', '-out', 'server.pem', '-days', '2', '-extfile', 'san.cnf')
     openssl('req', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'dev/client.key', '-out', 'client.csr', '-subj', '/CN=voiden-client')
     openssl('x509', '-req', '-in', 'client.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial', '-out', 'dev/client.pem', '-days', '2')
-    openssl('pkcs8', '-topk8', '-in', 'dev/client.key', '-out', 'dev/client-enc.key', '-passout', 'pass:s3cret')
-    openssl('pkcs12', '-export', '-inkey', 'dev/client.key', '-in', 'dev/client.pem', '-out', 'client.p12', '-passout', 'pass:s3cret')
+    // Name AES explicitly: macOS's LibreSSL defaults to DES/RC2 here, which Node's OpenSSL 3 rejects.
+    openssl('pkcs8', '-topk8', '-v2', 'aes-256-cbc', '-in', 'dev/client.key', '-out', 'dev/client-enc.key', '-passout', 'pass:s3cret')
+    openssl('pkcs12', '-export', '-keypbe', 'AES-256-CBC', '-certpbe', 'AES-256-CBC', '-macalg', 'sha256', '-inkey', 'dev/client.key', '-in', 'dev/client.pem', '-out', 'client.p12', '-passout', 'pass:s3cret')
 
     server = createServer(
       {

@@ -28,7 +28,9 @@ import {
   resolveLinkedFiles,
 } from '@voiden/executors'
 import type { PipelineResponse, LinkedBlockResolver } from '@voiden/executors'
-import { createCliElectron } from './cliElectron.js'
+import { MemoryJar, type FileJar } from '@voiden/executors'
+import { createCliElectron, createCliScriptSendRequest, type CookieRow } from './cliElectron.js'
+import type { CliNetworkOptions } from './dispatcher.js'
 import { loadEnabledPlugins } from './plugins/loader.js'
 import { getInstalledPluginInfo } from './plugins/versionInfo.js'
 import { normalizeBlocks } from './blockSchemaRegistry.js'
@@ -208,6 +210,22 @@ function blocksToDoc(blocks: any[]): any {
 
 // ─── PipelineResponse → RunResult ────────────────────────────────────────────
 
+/**
+ * Fill {{KEY}} / {{process.KEY}} in a raw block value for display only, so a
+ * request that failed before the pipeline resolved it (e.g. connection refused)
+ * shows the URL it actually tried. Unknown keys stay as {{KEY}}, which still
+ * points at a missing variable.
+ */
+function fillVarsForDisplay(text: string, env: Record<string, string>, runtimeVars: Record<string, any>): string {
+  return text.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (match, key: string) => {
+    if (key.startsWith('process.')) {
+      const v = runtimeVars[key.slice('process.'.length)]
+      return v === undefined ? match : String(v)
+    }
+    return env[key] ?? match
+  })
+}
+
 function toRunResult(response: PipelineResponse, url: string, startMs: number): RunResult {
   const durationMs = response.elapsedTime ?? (Date.now() - startMs)
 
@@ -243,8 +261,18 @@ function toRunResult(response: PipelineResponse, url: string, startMs: number): 
   const protocol = response.protocol ?? 'rest'
   const isHttpLike = protocol === 'rest' || protocol === 'http' || protocol === 'https'
   const statusCode = response.statusCode ?? 0
-  const success = !response.error && (
-    isHttpLike ? (statusCode >= 200 && statusCode < 400) : statusCode > 0
+  // When the request has assertions (from simple-assertions or script
+  // voiden.assert), they decide: an expected 404 with passing assertions
+  // passes, and a 200 with a failing assertion fails. Without assertions,
+  // fall back to the status code. A transport error always fails.
+  const entries: any[] = Array.isArray(response.metadata?.reportEntries) ? response.metadata.reportEntries : []
+  const checks: Array<{ passed?: unknown }> = entries.filter(e => typeof e?.passed === 'boolean')
+  const scriptCrashed = entries.some(e =>
+    e?.type === 'log' && e?.level === 'error' && /^Script error:/.test(String(e?.message ?? '')))
+  const success = !response.error && !scriptCrashed && (
+    checks.length > 0
+      ? checks.every(e => e.passed === true)
+      : isHttpLike ? (statusCode >= 200 && statusCode < 400) : statusCode > 0
   )
 
   const result: RunResult = {
@@ -274,6 +302,12 @@ function toRunResult(response: PipelineResponse, url: string, startMs: number): 
 
 export interface RunOptions {
   env?:         Record<string, string>
+  /**
+   * The current data row's values (run --data), resolved as {{data.<column>}}.
+   * Kept apart from `env`: they don't override env variables, and scripts'
+   * voiden.env.get() doesn't see them.
+   */
+  data?:        Record<string, string>
   verbose?:     boolean
   skipPlugins?: ReadonlySet<string>
   /** Shared in-memory runtime variables map ({{process.xxx}}). Mutated in place after each section. */
@@ -293,6 +327,47 @@ export interface RunOptions {
    * already resolved for this same command.
    */
   projectRoot?: string
+  /** Optional CLI proxy, TLS verification, and timeout configuration. */
+  network?: CliNetworkOptions
+  /**
+   * Cookies to send and store. Omit for a jar in memory that lives as long as `runtimeVars`
+   * does; pass false to send and store none.
+   */
+  cookieJar?: FileJar | MemoryJar | false
+}
+
+/** One in-memory jar per runtime-variables map, so cookies travel where variables do. */
+const memoryJars = new WeakMap<object, MemoryJar>()
+
+function memoryJarFor(runtimeVars: object): MemoryJar {
+  let jar = memoryJars.get(runtimeVars)
+  if (!jar) memoryJars.set(runtimeVars, jar = new MemoryJar())
+  return jar
+}
+
+/** The rows of a section's two-column table block (cookies-table, options-table). */
+function tableRows(blocks: any[], type: string): CookieRow[] {
+  const text = (node: any): string => node?.text ?? (node?.content ?? []).map(text).join('')
+  return blocks
+    .filter((block) => block.type === type)
+    .flatMap((block) => block.content ?? [])
+    .flatMap((table: any) => table.content ?? [])
+    .map((row: any) => {
+      const [key = '', value = ''] = (row.content ?? []).map((cell: any) => text(cell).trim())
+      return {
+        key,
+        value,
+        enabled: row.attrs?.disabled !== true,
+        omitIfUnresolved: row.attrs?.omitIfUnresolved === true,
+      }
+    })
+    .filter((row) => row.key && row.enabled)
+}
+
+/** `cookie_jar: false` in a section's options table. */
+function cookieJarTurnedOff(blocks: any[]): boolean {
+  return tableRows(blocks, 'options-table')
+    .some((row) => row.key === 'cookie_jar' && row.value.toLowerCase() === 'false')
 }
 
 export interface SectionResult {
@@ -370,7 +445,7 @@ export async function runVoidFile(
   // {{process.xxx}}, and projectRoot so a binary/multipart file field's
   // stored path (which can use the app's own legacy leading-slash
   // project-relative convention) resolves the same way the app itself does.
-  const ipcAdapter = createCliElectron(env, runtimeVars, options.projectRoot)
+  const cookieJar = options.cookieJar === false ? undefined : options.cookieJar ?? memoryJarFor(runtimeVars)
 
   const results: SectionResult[] = []
 
@@ -387,11 +462,18 @@ export async function runVoidFile(
     const doc    = blocksToDoc(normalizedBlocks)
     const editor = { getJSON: () => doc }
 
-    // 3. Inject CLI env + runtime vars so scripting hooks can access them via
-    //    editor.__cliEnv  (→ voiden.env.get)
-    //    editor.__cliVars (→ voiden.variables.get/set — mutating this mutates runtimeVars)
-    ;(editor as any).__cliEnv  = env
-    ;(editor as any).__cliVars = runtimeVars   // shared reference — mutations propagate
+    // 3. Inject CLI env + runtime vars + script sub-request helper so scripting hooks
+    //    can access them via editor.__cliEnv, editor.__cliVars, and editor.__cliSendRequest.
+    ;(editor as any).__cliEnv         = env
+    ;(editor as any).__cliVars        = runtimeVars   // shared reference — mutations propagate
+    ;(editor as any).__cliCookies     = cookieJar     // → voiden.cookies in scripts
+    const requestJar = cookieJarTurnedOff(normalizedBlocks) ? undefined : cookieJar
+    // Script sub-requests share the section's jar, so a login made with voiden.sendRequest()
+    // reaches the request itself, and `cookie_jar: false` turns both off.
+    ;(editor as any).__cliSendRequest = createCliScriptSendRequest(env, runtimeVars, options.projectRoot, options.network, requestJar)
+    // The data row goes to the request so {{data.xxx}} resolves wherever {{KEY}} does. Script
+    // sub-requests (voiden.sendRequest) don't get it: scripts will read it through voiden.iteration.
+    const ipcAdapter = createCliElectron(env, runtimeVars, options.projectRoot, options.network, requestJar, tableRows(normalizedBlocks, 'cookies-table'), options.data)
 
     // Extract raw request info before executing — used to populate failure
     // results when the pipeline catches the error internally (e.g. unresolved
@@ -411,7 +493,7 @@ export async function runVoidFile(
         result: {
           protocol:       'rest',
           method:         raw.method,
-          url:            raw.url,
+          url:            fillVarsForDisplay(raw.url, env, runtimeVars),
           success:        false,
           durationMs:     Date.now() - startMs,
           error:          err?.message ?? String(err),
@@ -427,7 +509,7 @@ export async function runVoidFile(
     // If the request failed before it was sent (empty URL / no requestMeta),
     // fill in the raw block values so the CLI can show what was attempted.
     if (!runResult.success && !runResult.url && raw.url) {
-      runResult.url    = raw.url
+      runResult.url    = fillVarsForDisplay(raw.url, env, runtimeVars)
       runResult.method = runResult.method ?? raw.method
       if (!runResult.requestHeaders && Object.keys(raw.headers).length) {
         runResult.requestHeaders = raw.headers

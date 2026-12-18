@@ -17,6 +17,8 @@ import { executeWebSocket } from './websocket.js'
 import { executeGrpc } from './grpc.js'
 import { executeMcpOperation } from './mcp.js'
 import type { ClientCertificateConnectOptions, ResolvedClientCertificate } from './clientCertificates.js'
+import { createCookieFetch, mergeCookieHeader } from './cookies/fetch.js'
+import type { CookieJarAdapter } from './cookies/jar.js'
 import { createSingleConnectionDispatcher, fetchWithDigest, fetchWithNtlm, prepareAuth, setHeader, signRequest } from './auth/index.js'
 import {
   assertNoUnresolvedTemplates,
@@ -51,13 +53,19 @@ export interface SecureRequestAdapter {
   getDispatcher?(
     url: string,
     clientCertificate?: ClientCertificateConnectOptions,
-    options?: { disableTlsVerification?: boolean; singleConnection?: boolean },
+    options?: { disableTlsVerification?: boolean; singleConnection?: boolean; timeoutMs?: number },
   ): {
     dispatcher?: any
     proxyInfo?: any
     /** Real TLS details of the connection, read after the response arrives. */
     getTlsInfo?: () => any
+    /** Optional cleanup hook called after the request finishes. */
+    close?: () => Promise<void>
   }
+  /** Optional abort signal to cancel the request externally. */
+  signal?: AbortSignal
+  /** Optional per-request timeout in milliseconds (`0` disables the default timeout). */
+  timeoutMs?: number
   /**
    * Resolve the mTLS client certificate for a URL (see resolveClientCertificate).
    * `choice` is the request's `client_certificate` option: `auto`, `none` or a profile name.
@@ -67,6 +75,11 @@ export interface SecureRequestAdapter {
   resolveClientCertificate?(url: string, choice?: string): Promise<ResolvedClientCertificate | null>
   /** Whether to follow HTTP redirects. Defaults to true. */
   followRedirects?: boolean
+  /**
+   * Stored cookies to send and update. Omit to turn the jar off. A request can also turn it off
+   * with `metadata.cookie_jar: false`.
+   */
+  cookieJar?: CookieJarAdapter
   /**
    * true  = Electron renderer — WS/gRPC hands off to the UI plugin via wsId/grpcId.
    * false = CLI (voiden-runner) — WS/gRPC connection is handled inline and a
@@ -132,6 +145,9 @@ export function deleteHttpHeader(headers: Record<string, string>, name: string):
   }
 }
 
+/** Headers the HTTP client adds itself when they are absent, so removing one means sending it empty. */
+const CLIENT_FILLED_HEADERS = new Set(['user-agent', 'accept', 'accept-language', 'accept-encoding', 'sec-fetch-mode'])
+
 export function addDefaultHttpHeaders(headers: Record<string, string>, url: string): void {
   const host = new URL(url).host
   if (!hasHttpHeader(headers, 'User-Agent'))       headers['User-Agent'] = 'Voiden/1.0 (Electron)'
@@ -188,6 +204,63 @@ async function resolveRequestField(
   return { key, value }
 }
 
+/** A jar that cannot be read or saved must not fail the request itself. */
+function tolerant(jar: CookieJarAdapter): CookieJarAdapter {
+  const warn = (error: any) => console.warn(`Cookie jar unavailable: ${error?.message ?? error}`)
+  return {
+    getCookies: async (url, context) => {
+      try { return await jar.getCookies(url, context) } catch (error) { warn(error); return [] }
+    },
+    setCookies: async (url, headers) => {
+      try { await jar.setCookies(url, headers) } catch (error) { warn(error) }
+    },
+  }
+}
+
+function createRequestAbortControl(
+  externalSignal?: AbortSignal,
+  timeoutMs?: number,
+): { signal?: AbortSignal; cleanup: () => void } {
+  const hasTimeout = typeof timeoutMs === 'number' && timeoutMs > 0
+  if (!externalSignal && !hasTimeout) {
+    return { signal: undefined, cleanup: () => {} }
+  }
+  if (externalSignal && !hasTimeout) {
+    return { signal: externalSignal, cleanup: () => {} }
+  }
+
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  const onExternalAbort = () => {
+    controller.abort((externalSignal as any)?.reason ?? new Error('Request aborted'))
+  }
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      onExternalAbort()
+      return { signal: controller.signal, cleanup: () => {} }
+    }
+    externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+  }
+
+  if (hasTimeout) {
+    timer = setTimeout(() => {
+      const timeoutErr = new Error(`Request timed out after ${timeoutMs}ms`)
+      timeoutErr.name = 'TimeoutError'
+      controller.abort(timeoutErr)
+    }, timeoutMs)
+  }
+
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      if (timer !== undefined) clearTimeout(timer)
+      if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort)
+    },
+  }
+}
+
 // ─── Main executor ────────────────────────────────────────────────────────────
 
 export async function executeSecureRequest(
@@ -233,10 +306,11 @@ export async function executeSecureRequest(
   }
 
   // ── 4. Replace variables in path params ──────────────────────────────────
+  // Validated like query params, so an undefined {{var}} stops the request
+  // instead of being sent URL-encoded as %7B%7Bvar%7D%7D.
   for (const p of requestState.pathParams ?? []) {
-    if (p.enabled !== false) {
-      url = url.replace(`{${p.key}}`, encodeURIComponent(await rv(p.value)))
-    }
+    const resolved = await resolveRequestField(p, rv)
+    if (resolved) url = url.replace(`{${p.key}}`, encodeURIComponent(resolved.value))
   }
 
   // ── 5. Replace variables in body text ────────────────────────────────────
@@ -483,27 +557,80 @@ export async function executeSecureRequest(
   let proxyInfo: any
   let clientCertificateProfile: string | undefined
   let getTlsInfo: (() => any) | undefined
+  let closeAdapterDispatcher: (() => Promise<void>) | undefined
+  const effectiveTimeoutMs =
+    typeof adapter.timeoutMs === 'number'
+      ? adapter.timeoutMs
+      : typeof requestState.metadata?.timeout === 'number'
+        ? requestState.metadata.timeout
+        : undefined
   if (adapter.getDispatcher) {
     const clientCertificate = adapter.resolveClientCertificate
       ? await adapter.resolveClientCertificate(url, requestState.metadata?.client_certificate)
       : null
     clientCertificateProfile = clientCertificate?.profile
-    // Unchanged for every request but NTLM: the adapter still gets just the TLS override.
-    const dispatcherOptions = singleConnection
-      ? { ...tlsOverride(requestState), singleConnection: true }
-      : tlsOverride(requestState)
-    const { dispatcher, proxyInfo: pi, getTlsInfo: gt } = adapter.getDispatcher(url, clientCertificate?.connect, dispatcherOptions)
+    // Only include defined override flags so callers and existing tests keep the
+    // exact `{ disableTlsVerification }` / `undefined` shape when no timeout/singleConnection is set.
+    const rawOptions: { disableTlsVerification?: boolean; singleConnection?: boolean; timeoutMs?: number } = {
+      ...(tlsOverride(requestState) ?? {}),
+      ...(singleConnection ? { singleConnection: true } : {}),
+      ...(effectiveTimeoutMs !== undefined ? { timeoutMs: effectiveTimeoutMs } : {}),
+    }
+    const dispatcherOptions = Object.keys(rawOptions).length > 0 ? rawOptions : undefined
+    const { dispatcher, proxyInfo: pi, getTlsInfo: gt, close } = adapter.getDispatcher(url, clientCertificate?.connect, dispatcherOptions)
     if (dispatcher) fetchOptions.dispatcher = dispatcher
     proxyInfo = pi
     getTlsInfo = gt
+    closeAdapterDispatcher = close
   }
   // No dispatcher from the caller (the headless runner): NTLM still needs its one connection.
   const ownDispatcher = singleConnection && !fetchOptions.dispatcher ? createSingleConnectionDispatcher() : undefined
   if (ownDispatcher) fetchOptions.dispatcher = ownDispatcher.dispatcher
+  const abortControl = createRequestAbortControl(adapter.signal, effectiveTimeoutMs)
+  if (abortControl.signal) fetchOptions.signal = abortControl.signal
 
   // ── 11. Add default HTTP headers ──────────────────────────────────────────
   addDefaultHttpHeaders(headers, url)
   fetchOptions.headers = headers
+
+  // ── 11a. Cookie jar ────────────────────────────────────────────────────────
+  // Before signing: AWS Signature covers the headers, Cookie included.
+  const cookieJar = requestState.metadata?.cookie_jar === false || !adapter.cookieJar
+    ? undefined
+    : tolerant(adapter.cookieJar)
+  let cookieFetch: ReturnType<typeof createCookieFetch> | undefined
+  if (cookieJar) {
+    const cookieKey = Object.keys(headers).find(key => key.toLowerCase() === 'cookie')
+    const manualCookie = cookieKey ? headers[cookieKey] : undefined
+    const merged = mergeCookieHeader(manualCookie, await cookieJar.getCookies(url))
+    deleteHttpHeader(headers, 'Cookie')
+    if (merged) headers.Cookie = merged
+    cookieFetch = createCookieFetch({ jar: cookieJar, followRedirects, manualCookie })
+  }
+
+  // ── 11a-2. Headers a script removed ────────────────────────────────────────
+  // A script's headers.remove(name) takes the header out of the request's own list. The ones
+  // added above (defaults, Content-Type from the body) are not in that list, so the script
+  // records the names and they are dropped here. A header the request itself still has (for
+  // instance one the script added again after removing it) is kept. Cookie-jar cookies are not
+  // covered: they are controlled with `cookie_jar: false`.
+  const suppressed = requestState.metadata?.suppressedHeaders
+  if (Array.isArray(suppressed) && suppressed.length > 0) {
+    const own = new Set(
+      (requestState.headers ?? [])
+        .filter(h => h.enabled !== false)
+        .map(h => String(h.key ?? '').trim().toLowerCase()),
+    )
+    for (const name of suppressed) {
+      const lower = String(name).trim().toLowerCase()
+      if (!lower || lower === 'cookie' || own.has(lower)) continue
+      deleteHttpHeader(headers, lower)
+      // The HTTP client fills these in when they are missing, so say "none" explicitly: an empty
+      // value, and a string body sent as bytes so no Content-Type is guessed.
+      if (CLIENT_FILLED_HEADERS.has(lower)) headers[lower] = ''
+      if (lower === 'content-type' && typeof fetchOptions.body === 'string') fetchOptions.body = Buffer.from(fetchOptions.body)
+    }
+  }
 
   // ── 11b. Advanced auth ─────────────────────────────────────────────────────
   // AWS Signature and Hawk sign the finished request, so they run now that the URL, headers and
@@ -521,7 +648,7 @@ export async function executeSecureRequest(
   }
 
   // ── 12. Execute HTTP request ──────────────────────────────────────────────
-  const challengeContext = { url, init: fetchOptions, headers, config: advancedAuth?.config ?? {} }
+  const challengeContext = { url, init: fetchOptions, headers, config: advancedAuth?.config ?? {}, fetch: cookieFetch }
   let response: Response
   let buffer: ArrayBuffer | null
   try {
@@ -529,10 +656,14 @@ export async function executeSecureRequest(
       ? await fetchWithDigest(challengeContext)
       : advancedAuth?.type === 'ntlm'
         ? await fetchWithNtlm(challengeContext)
-        : await fetch(url, fetchOptions as RequestInit)
+        : cookieFetch
+          ? await cookieFetch(url, fetchOptions)
+          : await fetch(url, fetchOptions as RequestInit)
     buffer = response.body ? await response.arrayBuffer() : null
   } finally {
+    abortControl.cleanup()
     await ownDispatcher?.close().catch(() => {})
+    await closeAdapterDispatcher?.().catch(() => {})
   }
 
   // ── 13. Build request metadata for display ────────────────────────────────

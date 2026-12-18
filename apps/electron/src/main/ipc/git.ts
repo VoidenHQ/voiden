@@ -17,6 +17,7 @@ import {
   parseNumstatZ,
 } from "./gitCommitParsers";
 import { resolveAuthorAvatar } from "./gitAvatars";
+import { shellSingleQuote } from "../shellQuote";
 import { SNIFF_BYTES, fileCategory, isBinaryCategory } from "../fileKind";
 
 // In-flight deduplication: prevents polling intervals from stacking up
@@ -135,6 +136,9 @@ const SIMPLE_GIT_GUARDED_ENV = new Set(['editor', 'pager', 'prefix', 'ssh_askpas
 
 const CLONE_ALLOWED_ENV = ['GIT_TERMINAL_PROMPT', 'GIT_ASKPASS', 'SSH_ASKPASS', 'GIT_SSH_COMMAND'];
 
+/** Env var the clone's askpass script prints: the token or SSH passphrase, never written into the script. */
+const ASKPASS_SECRET_ENV = 'VOIDEN_ASKPASS_SECRET';
+
 function cloneBaseEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env)) {
@@ -221,19 +225,38 @@ export function registerGitIpcHandlers() {
 
     // Temp files written for credential helpers — always cleaned up in finally.
     const tempFiles: string[] = [];
+    const tempDirs: string[] = [];
     const cleanupTempFiles = async () => {
       await Promise.all(tempFiles.map((f) => fs.promises.unlink(f).catch(() => {})));
+      // Each folder held one script, so it is empty now.
+      await Promise.all(tempDirs.map((d) => fs.promises.rmdir(d).catch(() => {})));
       tempFiles.length = 0;
+      tempDirs.length = 0;
     };
 
+    // Helper scripts live in a fresh folder only this user can open (mkdtemp
+    // makes it 0700) and are created new ("wx"), so nobody else on the machine
+    // can replace one between writing and running it. They are static: the
+    // secret reaches them through an environment variable and is printed with
+    // printf, never pasted into the script where the shell would expand
+    // $(...), backticks or $VAR inside it.
     const writeTempScript = async (content: string): Promise<string> => {
-      const scriptPath = path.join(os.tmpdir(), `voiden-git-helper-${Date.now()}.sh`);
-      await fs.promises.writeFile(scriptPath, content, { mode: 0o700 });
+      const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'voiden-git-'));
+      tempDirs.push(dir);
+      const scriptPath = path.join(dir, 'askpass.sh');
+      await fs.promises.writeFile(scriptPath, content, { mode: 0o700, flag: 'wx' });
       tempFiles.push(scriptPath);
       return scriptPath;
     };
 
     try {
+      // A URL starting with "-" would be read as a git option, and the
+      // "<transport>::<address>" form (ext::, fd::) runs a remote helper that
+      // can execute commands.
+      const trimmedUrl = String(repoUrl ?? '').trim();
+      if (!trimmedUrl || trimmedUrl.startsWith('-') || /^[a-z0-9+.-]+::/i.test(trimmedUrl)) {
+        throw new Error("Invalid repository URL. Use an https:// or ssh:// URL (or user@host:path).");
+      }
       let cloneUrl = repoUrl;
       const baseEnv = cloneBaseEnv();
       let cloneEnv: NodeJS.ProcessEnv = baseEnv;
@@ -257,8 +280,8 @@ export function registerGitIpcHandlers() {
         const scriptPath = await writeTempScript([
           '#!/bin/sh',
           'case "$1" in',
-          '  *Username*) echo "oauth2" ;;',
-          `  *) echo ${JSON.stringify(token)} ;;`,
+          "  *Username*) printf '%s\\n' oauth2 ;;",
+          `  *) printf '%s\\n' "$${ASKPASS_SECRET_ENV}" ;;`,
           'esac',
         ].join('\n') + '\n');
 
@@ -266,7 +289,7 @@ export function registerGitIpcHandlers() {
         // is the ONLY credential source. Without this, osxkeychain/etc. takes precedence
         // and the provided token is silently ignored when the system has cached credentials.
         cloneConfig = ['credential.helper='];
-        cloneEnv = { ...baseEnv, GIT_ASKPASS: scriptPath };
+        cloneEnv = { ...baseEnv, GIT_ASKPASS: scriptPath, [ASKPASS_SECRET_ENV]: token };
         cloneUrl = parsed.toString(); // credential-free URL
       } else if (useSshAgent) {
         // SSH agent mode — no specific key, let the agent supply credentials.
@@ -278,18 +301,21 @@ export function registerGitIpcHandlers() {
         };
       } else if (sshKeyPath) {
         // Specific key file — use it exclusively (IdentitiesOnly=yes ignores agent keys).
-        let sshCmd = `ssh -i ${JSON.stringify(sshKeyPath)} -o StrictHostKeyChecking=accept-new -o IdentitiesOnly=yes`;
+        // git runs GIT_SSH_COMMAND through the shell: single quotes keep the
+        // key path literal (double quotes would still expand $(...) in it).
+        let sshCmd = `ssh -i ${shellSingleQuote(sshKeyPath)} -o StrictHostKeyChecking=accept-new -o IdentitiesOnly=yes`;
 
         if (sshPassphrase) {
           // SSH_ASKPASS supplies the passphrase non-interactively.
           const passScript = await writeTempScript([
             '#!/bin/sh',
-            `echo ${JSON.stringify(sshPassphrase)}`,
+            `printf '%s\\n' "$${ASKPASS_SECRET_ENV}"`,
           ].join('\n') + '\n');
           cloneEnv = {
             ...baseEnv,
             GIT_SSH_COMMAND: sshCmd,
             SSH_ASKPASS: passScript,
+            [ASKPASS_SECRET_ENV]: sshPassphrase,
             SSH_ASKPASS_REQUIRE: 'force',
             DISPLAY: process.env.DISPLAY ?? '',
           };

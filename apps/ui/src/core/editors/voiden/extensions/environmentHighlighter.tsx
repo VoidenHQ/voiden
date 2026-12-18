@@ -30,7 +30,10 @@ export interface CustomVariableHighlighterRule {
   bgColor?: string;
 }
 
-export const customVariableRules: CustomVariableHighlighterRule[] = [];
+export const customVariableRules: CustomVariableHighlighterRule[] = [
+  // {{data.<column>}} reads the current row of the file's data block (core, not a plugin).
+  { prefix: "data", label: "Data column", color: "#c792ea" },
+];
 
 /**
  * Register a custom variable highlighter rule.

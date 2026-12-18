@@ -1,5 +1,47 @@
 [
   {
+    "version": "v2.5.1-beta.1",
+    "date": "14/12/2026",
+    "title": "Beta: Cookie Jar, Data Blocks, Vim Mode and Security Hardening",
+    "description": "A beta with a persistent cookie jar, data blocks you can run in bulk, data-driven and reportable CLI runs, voiden.sendRequest() in scripts, opt-in Vim mode, and a round of security hardening.",
+    "icon": "Lock",
+    "iconColor": "text-lime-400",
+    "bgColor": "bg-gradient-to-br from-slate-900 to-lime-950",
+    "changes": {
+      "Added": [
+        "Cookie jar that saves cookies per project and sends them automatically on later requests (#657)",
+        "voiden.sendRequest() in pre/post-request scripts, in the app and the CLI runner (#666) — contributed by [@MeowLuckly](https://github.com/MeowLuckly)",
+        "Scripts can remove the default headers the app adds to a request (#659)",
+        "Data block: run a request once per row and see all results together in the response panel (#656)",
+        "CLI runner: data-driven runs with --data <file>, read as {{data.<column>}} (#665) — contributed by [@officialasishkumar](https://github.com/officialasishkumar)",
+        "CLI runner: JUnit XML and HTML report output (#664) — contributed by [@AB-1817](https://github.com/AB-1817)",
+        "Opt-in Vim mode for documents and code editors (#645)",
+        "Run All shows a live progress summary while a batch runs (#655) — contributed by [@DeepakMeena77](https://github.com/DeepakMeena77)",
+        "Request engine APIs for the upcoming load-test plugin (#654)"
+      ],
+      "Improved": [
+        "Network errors show the underlying reason, and requests with unresolved path params are blocked before sending",
+        "JUnit cases are named by iteration and use relative file paths",
+        "Failed requests in the runner show the resolved URL, and durations are rounded",
+        "voiden.sendRequest() uses the cookie jar, and MCP follows the active project switch"
+      ],
+      "Fixed": [
+        "Assertions now decide whether a request passes, including on failed requests",
+        "Run All counts script failures and MCP sections, and its summary always completes",
+        "Idle gRPC connections stay open",
+        "CLI saves runtime variables when a run empties them (#659)",
+        "CLI WebSocket requests and offline first runs work",
+        "mcp-stdio keeps stdout JSON-only, and plugin runners ship with the app (#672)",
+        "Linux updates are verified before they install",
+        "Added a Content Security Policy to the app window",
+        "Uploading a file from outside the project now asks for confirmation",
+        "Links opened from the app are limited to safe URL schemes",
+        "Hardened the updater temp file, git credential prompts, and MCP and file path handling",
+        "gRPC proxy settings apply per channel"
+      ]
+    }
+  },
+  {
     "version": "v2.5.0",
     "date": "07/12/2026",
     "title": "Stable: Client Certificates, Old-Version Runs and Advanced Auth",

@@ -1,0 +1,126 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, existsSync } from 'fs'
+import { tmpdir } from 'os'
+import { join, isAbsolute } from 'path'
+import { exportToHtml } from '../report/html.js'
+import { buildHtml } from '../report/mail.js'
+import type { RunResult } from '../types.js'
+
+const passing: RunResult = {
+  protocol: 'rest',
+  method: 'GET',
+  url: 'https://api.test/passing-endpoint',
+  success: true,
+  status: 200,
+  statusText: 'OK',
+  durationMs: 120,
+}
+
+const failing: RunResult = {
+  protocol: 'rest',
+  method: 'POST',
+  url: 'https://api.test/failing-endpoint',
+  success: false,
+  status: 500,
+  statusText: 'Internal Server Error',
+  durationMs: 340,
+  reportEntries: [{ type: 'assertion', message: 'status is 200', passed: false, expected: 200, actual: 500, operator: '==' }],
+}
+
+describe('exportToHtml', () => {
+  let dir: string
+
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'voiden-html-'))
+  })
+
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  const results = [
+    { file: 'ok.void', result: passing },
+    { file: 'bad.void', result: failing },
+  ]
+
+  it('writes an HTML file containing every request URL and its pass/fail status', () => {
+    const out = exportToHtml(results, 460, join(dir, 'report.html'))
+    const html = readFileSync(out, 'utf-8')
+
+    expect(html.startsWith('<!DOCTYPE html>')).toBe(true)
+    expect(html).toContain('https://api.test/passing-endpoint')
+    expect(html).toContain('https://api.test/failing-endpoint')
+    expect(html).toContain('ok.void')
+    expect(html).toContain('bad.void')
+
+    // Summary counts: 1 passed, 1 failed, 2 total, plus both sections present.
+    expect(html).toMatch(/Passed<\/div>\s*<div[^>]*>1<\/div>/)
+    expect(html).toMatch(/Failed<\/div>\s*<div[^>]*>1<\/div>/)
+    expect(html).toMatch(/Total<\/div>\s*<div[^>]*>2<\/div>/)
+    expect(html).toContain('&#x2713; Passed')
+    expect(html).toContain('&#x2717; Failed')
+
+    // The failing request's status and its failed assertion are rendered.
+    expect(html).toContain('500')
+    expect(html).toContain('status is 200')
+  })
+
+  it('omits the email attachment footer from the exported file', () => {
+    const html = readFileSync(exportToHtml(results, 460, join(dir, 'nofooter.html')), 'utf-8')
+    expect(html).not.toContain('to attach detailed logs')
+    expect(html).not.toContain('Detailed logs attached')
+    expect(html).not.toContain('<!-- Footer -->')
+    // ...while the rest of the document is intact.
+    expect(html).toContain('https://api.test/passing-endpoint')
+    expect(html.trimEnd().endsWith('</html>')).toBe(true)
+  })
+
+  it('keeps the footer in the email rendering (buildHtml without `standalone`)', () => {
+    // Guards the test above: the absence there is due to `standalone`, not a missing footer.
+    expect(buildHtml(results, 460)).toContain('to attach detailed logs')
+    expect(buildHtml(results, 460, { csv: '/x/r.csv' })).toContain('Detailed logs attached as <strong>CSV</strong>')
+    expect(buildHtml(results, 460, {}, { standalone: false })).toContain('<!-- Footer -->')
+    expect(buildHtml(results, 460, {}, { standalone: true })).not.toContain('<!-- Footer -->')
+  })
+
+  it('shows the total duration when totalMs > 0 and omits it at 0', () => {
+    const withDuration = readFileSync(exportToHtml(results, 2500, join(dir, 'd1.html')), 'utf-8')
+    const without = readFileSync(exportToHtml(results, 0, join(dir, 'd2.html')), 'utf-8')
+    expect(withDuration).toContain('2.50s')
+    expect(without).not.toContain('Duration')
+  })
+
+  it('escapes HTML in URLs', () => {
+    const out = exportToHtml(
+      [{ file: 'x.void', result: { ...passing, url: 'https://x.test/?a=<script>&b="1"' } }],
+      0,
+      join(dir, 'escaped.html'),
+    )
+    const html = readFileSync(out, 'utf-8')
+    expect(html).not.toContain('<script>')
+    expect(html).toContain('&lt;script&gt;')
+  })
+
+  it('creates a timestamped .html inside an existing directory and returns its absolute path', () => {
+    const outDir = mkdtempSync(join(dir, 'outdir-'))
+    const out = exportToHtml(results, 0, outDir)
+
+    expect(isAbsolute(out)).toBe(true)
+    const files = readdirSync(outDir)
+    expect(files).toHaveLength(1)
+    expect(files[0]).toMatch(/^voiden-report-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.html$/)
+    expect(out).toBe(join(outDir, files[0]))
+  })
+
+  it('creates missing parent directories for a file path', () => {
+    const out = exportToHtml(results, 0, join(dir, 'deep', 'er', 'report.html'))
+    expect(existsSync(out)).toBe(true)
+    expect(isAbsolute(out)).toBe(true)
+  })
+
+  it('writes a valid report for an empty result set', () => {
+    const html = readFileSync(exportToHtml([], 0, join(dir, 'empty.html')), 'utf-8')
+    expect(html).toContain('<!DOCTYPE html>')
+    expect(html).toMatch(/Total<\/div>\s*<div[^>]*>0<\/div>/)
+  })
+})

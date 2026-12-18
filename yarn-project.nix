@@ -63,9 +63,9 @@ let
     # build once with any placeholder value here, take the "got:" hash from
     # the "hash mismatch in fixed-output derivation" error, and put it below.
     outputHash = {
-      "aarch64-darwin" = "sha512-il1lu1FWihBgj/zvXrdIJP4AdCMedP+KGQrfX7A5QmxmxOuCTHe17X33pIDf2mJgMRv3d90g1mT2lNqUaSjdNQ==";
+      "aarch64-darwin" = "sha512-ggzTkYxRbE+NnAPBWPUwq89iEMEdI6SeIEGHVsQuyPbXHK/gRrefpRFDXSbKXt7aBq3JYzF1x5Usvr1kQAMBVA==";
       # TODO: placeholder — replace with the "got:" hash from a Linux `nix build .#voiden`.
-      "x86_64-linux" = "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
+      "x86_64-linux" = "sha512-kxSNkG5FO5u5deiEvPidwNNgFjqc7e+X/vRGyHFTDrn64kUNd38tyG1SnYa/hF1hnPsH6qUnXTu8tV/yG5ERxg==";
     }.${stdenv.system} or (throw "yarn-project.nix: no pinned yarn-cache outputHash for system '${stdenv.system}' — see the comment above for how to add one");
   };
 
