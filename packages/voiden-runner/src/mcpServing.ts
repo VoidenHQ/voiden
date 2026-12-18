@@ -29,7 +29,7 @@ import { planServedTools, registerToolsFromDecisions, getCommitSha, type ServeDe
 import { parseVoidFile, groupBlocksIntoSections, resolveLinkedFiles, resolveLinkedBlocks } from '@voiden/executors'
 import type { RunResult } from './types.js'
 import { discoverEnvProfiles, resolveEnvProfile } from './envProfiles.js'
-import { stripMatchingQuotes } from './envFile.js'
+import { loadMcpEnvFile } from './envFile.js'
 import { z } from 'zod'
 
 /**
@@ -62,22 +62,6 @@ function resolveInProject(projectRoot: string, filePath: string): string {
     throw new Error(`"${filePath}" resolves outside the project root (${projectRoot})`)
   }
   return resolved
-}
-
-/** Same flat KEY=VALUE .env format the CLI's --env flag accepts. */
-function loadEnvFile(envPath: string): Record<string, string> {
-  const content = readFileSync(envPath, 'utf-8')
-  const env: Record<string, string> = {}
-  for (const rawLine of content.split('\n')) {
-    const line = rawLine.trim()
-    if (!line || line.startsWith('#')) continue
-    const eq = line.indexOf('=')
-    if (eq === -1) continue
-    const key = line.slice(0, eq).trim()
-    const val = stripMatchingQuotes(line.slice(eq + 1).trim())
-    if (key) env[key] = val
-  }
-  return env
 }
 
 // Works around a pre-existing TS2589 ("Type instantiation is excessively
@@ -172,7 +156,7 @@ export function registerFixedTools(
       // session-wide selection just adds a new bottom layer underneath.
       const env = {
         ...selectedEnv.vars,
-        ...(envFile ? loadEnvFile(resolveInProject(projectRoot, envFile)) : {}),
+        ...(envFile ? loadMcpEnvFile(resolveInProject(projectRoot, envFile)) : {}),
         ...(envVars ?? {}),
       }
 

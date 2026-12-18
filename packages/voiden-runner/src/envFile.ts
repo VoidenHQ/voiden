@@ -69,6 +69,35 @@ export function stripMatchingQuotes(value: string): string {
   return value
 }
 
+/**
+ * Splits one `--env-var KEY=VALUE` pair at its first "=", or returns null when
+ * there is none. The value drops one pair of matching quotes, as in a .env file.
+ */
+export function parseEnvVarPair(pair: string): { key: string; value: string } | null {
+  const eq = pair.indexOf('=')
+  if (eq === -1) return null
+  return { key: pair.slice(0, eq).trim(), value: stripMatchingQuotes(pair.slice(eq + 1).trim()) }
+}
+
+/**
+ * Reads the flat KEY=VALUE .env file behind the MCP `run_request` envFile.
+ * Unlike loadEnvFile, it skips a line with no "=" or an empty key instead of failing.
+ */
+export function loadMcpEnvFile(envPath: string): Record<string, string> {
+  const content = readFileSync(envPath, 'utf-8')
+  const env: Record<string, string> = {}
+  for (const rawLine of content.split('\n')) {
+    const line = rawLine.trim()
+    if (!line || line.startsWith('#')) continue
+    const eq = line.indexOf('=')
+    if (eq === -1) continue
+    const key = line.slice(0, eq).trim()
+    const val = stripMatchingQuotes(line.slice(eq + 1).trim())
+    if (key) env[key] = val
+  }
+  return env
+}
+
 function parseDotEnv(content: string): Record<string, string> {
   const env: Record<string, string> = {}
   const lines = content.split('\n')
