@@ -13,7 +13,48 @@ import { useHistoryStore } from './historyStore';
 import { appendToHistory } from './historyManager';
 import { historyAdapterRegistry } from './adapterRegistry';
 import { captureFileRevision } from './fileRevision';
+import { captureEnvironment } from './replayEnvironment';
 import { stringifyJsonSafe } from '@/core/request-engine/parseJsonSafe';
+
+/**
+ * Entries are built with variables resolved. Before one is saved (and later exported, copied
+ * or replayed), put `{{NAME}}` back wherever a variable's value appears, the echoed response included.
+ */
+async function restoreVariableNames(entry: HistoryEntry, requestState: any, filePath: string | null): Promise<HistoryEntry> {
+  const names = new Set(
+    Array.from(JSON.stringify(requestState).matchAll(/\{\{\s*([^{}$\s][^{}]*?)\s*\}\}/g), (m) => m[1]),
+  );
+  const replacements: [string, string][] = [];
+  for (const name of names) {
+    const placeholder = `{{${name}}}`;
+    let value: unknown;
+    try {
+      value = await (window as any).electron?.env?.replaceVariables(placeholder, filePath ?? undefined);
+    } catch {
+      continue;
+    }
+    // shortcut: values under 6 chars stay as they are, since replacing "1" or "dev" would mangle the entry
+    if (typeof value !== 'string' || value === placeholder || value.length < 6) continue;
+    for (const form of new Set([value, encodeURIComponent(value), JSON.stringify(value).slice(1, -1)])) {
+      replacements.push([form, placeholder]);
+    }
+  }
+  if (replacements.length === 0) return entry;
+  replacements.sort((a, b) => b[0].length - a[0].length);
+
+  const walk = (node: any): any => {
+    if (typeof node === 'string') {
+      return replacements.reduce((text, [value, placeholder]) => text.split(value).join(placeholder), node);
+    }
+    if (Array.isArray(node)) return node.map(walk);
+    if (node && typeof node === 'object') {
+      return Object.fromEntries(Object.entries(node).map(([k, v]) => [k, walk(v)]));
+    }
+    return node;
+  };
+  const { id, timestamp, ...rest } = entry;
+  return { id, timestamp, ...walk(JSON.parse(JSON.stringify(rest))) };
+}
 
 /** Cached between pre-processing and post-processing within a single request */
 let cachedFilePath: string | null = null;
@@ -168,6 +209,10 @@ export async function postProcessingHistoryHook(context: any): Promise<void> {
       // ── Fallback path: inline REST-API logic (no adapter registered yet) ──
       entry = await buildFallbackEntry(requestState, responseState, projectPath);
     }
+
+    entry = await restoreVariableNames(entry, requestState, filePath);
+    const env = await captureEnvironment();
+    if (env) entry.env = env;
 
     const git = await settleGitLookup(gitLookup);
     if (git) entry.git = git;
