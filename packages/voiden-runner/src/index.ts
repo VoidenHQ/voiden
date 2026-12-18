@@ -47,7 +47,7 @@ import {
   getMcpStatus,
   MCP_SKILL_MARKDOWN,
 } from '@voiden/executors'
-import { loadEnvFile } from './envFile.js'
+import { loadEnvFile, parseEnvVarPair } from './envFile.js'
 import { resolveCliEnv } from './envProfiles.js'
 import { FileJar, cookieEnvironmentKey, readCookieFile } from '@voiden/executors'
 import {
@@ -449,18 +449,16 @@ program
     // 2. Individual --env-var overrides
     if (opts.envVar && Array.isArray(opts.envVar)) {
       for (const pair of opts.envVar) {
-        const eq = pair.indexOf('=')
-        if (eq === -1) {
+        const parsed = parseEnvVarPair(pair)
+        if (!parsed) {
           console.error(chalk.red(`  ✗  Invalid --env-var format: "${pair}" (expected key=value)`))
           process.exit(EXIT_USAGE_ERROR)
         }
-        const key = pair.slice(0, eq).trim()
-        const val = pair.slice(eq + 1).trim().replace(/^["']|["']$/g, '')
-        if (!key) {
+        if (!parsed.key) {
           console.error(chalk.red(`  ✗  Invalid --env-var format: "${pair}" (key cannot be empty)`))
           process.exit(EXIT_USAGE_ERROR)
         }
-        env[key] = val
+        env[parsed.key] = parsed.value
       }
     }
 
