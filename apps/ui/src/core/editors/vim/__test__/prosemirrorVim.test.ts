@@ -122,6 +122,62 @@ describe('the on/off switch', () => {
   })
 })
 
+describe('the block cursor only shows in the editor that has focus', () => {
+  const blockCursors = (view: EditorView) => view.dom.querySelectorAll('.vim-block-cursor, .vim-block-cursor-eol').length
+
+  // An embedded editor (the JSON body, a script) lives inside the document's DOM, so focus
+  // moving into it blurs the document view while the document keeps its old selection.
+  function mountWithEmbeddedEditor() {
+    const view = mount(() => true)
+    const embedded = document.createElement('div')
+    embedded.setAttribute('contenteditable', 'true')
+    embedded.tabIndex = 0
+    view.dom.parentElement!.appendChild(embedded)
+    return { view, embedded }
+  }
+
+  it('voiden test : shows no cursor while the document is not focused, even though it has a selection', () => {
+    const view = mount(() => true)
+    cursorIn(view, 'First line')
+    view.dispatch(view.state.tr)
+    expect(view.hasFocus()).toBe(false)
+    expect(blockCursors(view)).toBe(0)
+  })
+
+  it('voiden test : shows the cursor when the document gains focus and removes it when focus leaves', () => {
+    const { view, embedded } = mountWithEmbeddedEditor()
+    cursorIn(view, 'First line')
+    view.focus()
+    expect(view.hasFocus()).toBe(true)
+    expect(blockCursors(view)).toBe(1)
+
+    embedded.focus()
+    expect(view.hasFocus()).toBe(false)
+    expect(blockCursors(view)).toBe(0)
+
+    view.focus()
+    expect(blockCursors(view)).toBe(1)
+  })
+
+  it('voiden test : a document that was already focused when Vim started still shows its cursor', () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const doc = schema.node('doc', null, [p('First line')])
+    let enabled = false
+    const view = new EditorView(host, {
+      state: EditorState.create({
+        doc,
+        plugins: [createVimPlugin({ undo: () => false, redo: () => false }, { isEnabled: () => enabled })],
+      }),
+    })
+    views.push(view)
+    view.focus()
+    enabled = true
+    view.dispatch(view.state.tr)
+    expect(blockCursors(view)).toBe(1)
+  })
+})
+
 describe('app shortcuts are never swallowed', () => {
   it.each(['s', 'c', 'v', 'x', 'z', 'a'])('voiden test : Cmd+%s in Normal mode is left to the app', k => {
     const view = mount(() => true)

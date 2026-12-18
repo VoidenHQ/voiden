@@ -18,6 +18,14 @@ export const VIM_STYLES = `
   caret-color: auto;
 }
 
+/* The library outlines the cursor of an editor that has lost focus. With several editors in one
+   document (text, JSON body, scripts) that reads as a second cursor, so only the focused editor
+   shows one. */
+.cm-editor:not(.cm-focused) .cm-fat-cursor {
+  outline: none !important;
+  background: none !important;
+}
+
 .vim-block-cursor {
   background: rgb(var(--common-accent, 59 130 246) / 0.75);
   color: var(--editor-bg, #fff);
