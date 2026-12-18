@@ -328,6 +328,9 @@ export async function prepareSecureRequestState(
   options: PrepareOptions = {},
 ): Promise<PreparedSecureRequest> {
   const metadata: Record<string, any> = {};
+  // The data row this send uses (Run all rows), for hooks that resolve
+  // {{data.<column>}} outside the request itself, such as assertions.
+  if (request.__dataRow?.row) metadata.dataRow = request.__dataRow.row;
   let requestState = request;
   console.log('[sendRequestHybrid] input method:', request.method, 'protocolType:', request.protocolType);
   // Convert Request to RestApiRequestState
