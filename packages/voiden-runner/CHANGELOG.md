@@ -3,6 +3,17 @@
 All notable changes to `@voiden/runner` are documented here. From 2.5.1-beta.1
 its version matches the Voiden desktop app it ships with.
 
+## Unreleased
+
+### Fixed
+- Reports now show which request is which when a file has several requests with the same method
+  and URL. The JUnit test name starts with the section's label (`Login - GET https://api.test/ok`),
+  and the HTML and email cards show the label after the file name. Before, such requests had the
+  same name, so GitLab kept only the first and could hide a failing second one. If names still
+  repeat in a file (no labels, or the same label twice), the later ones get ` #2`, ` #3`. Names that
+  are already unique, and the JSON and CSV output, are unchanged. Saved sessions without labels
+  still produce reports ([#660](https://github.com/VoidenHQ/voiden/issues/660)).
+
 ## v2.5.1-beta.1 - 2026-12-15
 
 From this release the runner's version follows the Voiden app it ships with.

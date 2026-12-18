@@ -123,4 +123,34 @@ describe('exportToHtml', () => {
     expect(html).toContain('<!DOCTYPE html>')
     expect(html).toMatch(/Total<\/div>\s*<div[^>]*>0<\/div>/)
   })
+  // --- Section labels on the result card ---
+
+  it('shows each request\'s section label, so cards with the same URL can be told apart', () => {
+    const html = buildHtml([
+      { file: 'a.void', label: 'Login', result: passing },
+      { file: 'a.void', label: 'Again', result: { ...passing, success: false, status: 500 } },
+    ], 0)
+    // Each card's first line is the file name followed by its own label.
+    expect(html).toMatch(/>a\.void<span[^>]*> &middot; Login<\/span><\/div>/)
+    expect(html).toMatch(/>a\.void<span[^>]*> &middot; Again<\/span><\/div>/)
+  })
+
+  it('escapes < & " in a label', () => {
+    const html = buildHtml([{ file: 'a.void', label: `<b>Log</b> & "in"`, result: passing }], 0)
+    expect(html).toContain('&lt;b&gt;Log&lt;/b&gt; &amp; &quot;in&quot;')
+    expect(html).not.toContain('<b>Log</b>')
+  })
+
+  it('shows the label in the exported file as well as the email body', () => {
+    const out = exportToHtml([{ file: 'a.void', label: 'Login', result: passing }], 0, join(dir, 'label.html'))
+    expect(readFileSync(out, 'utf-8')).toContain('Login')
+  })
+
+  it('adds nothing to a card without a label (a saved session from an older run)', () => {
+    const withoutLabel = buildHtml([{ file: 'a.void', result: passing }], 0)
+    expect(withoutLabel).not.toContain('undefined')
+    expect(withoutLabel).toContain('a.void')
+    // Same card as before the label existed: no separator dot between the file name and the URL line.
+    expect(withoutLabel).toContain('margin-bottom:4px">a.void</div>')
+  })
 })

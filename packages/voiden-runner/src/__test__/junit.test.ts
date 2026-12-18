@@ -29,7 +29,7 @@ describe('exportToJunit', () => {
   })
 
   // Each test gets its own output file, and the XML is read back from disk.
-  const render = (results: Array<{ file: string; iteration?: number; result: RunResult }>): string => {
+  const render = (results: Array<{ file: string; label?: string; iteration?: number; result: RunResult }>): string => {
     const out = exportToJunit(results, join(dir, `report-${n++}.xml`))
     return readFileSync(out, 'utf-8')
   }
@@ -336,5 +336,76 @@ describe('exportToJunit', () => {
   it('keeps the path as given when the file is outside the working directory', () => {
     const xml = render([{ file: '/elsewhere/users.void', result: ok() }])
     expect(xml).toContain('<testsuite name="/elsewhere/users.void"')
+  })
+  // --- Requests that share a method and URL ---
+
+  const names = (xml: string): string[] => [...xml.matchAll(/<testcase name="([^"]*)"/g)].map(m => m[1])
+
+  it('keeps the name of a single unlabelled request exactly as before', () => {
+    expect(names(render([{ file: 'a.void', result: ok() }]))).toEqual(['GET https://api.test/ok'])
+  })
+
+  it('puts the section label in the test name, so two requests with the same URL differ', () => {
+    const xml = render([
+      { file: 'a.void', label: 'Login', result: ok() },
+      { file: 'a.void', label: 'Again', result: ok({ success: false, status: 500 }) },
+    ])
+    expect(names(xml)).toEqual(['Login - GET https://api.test/ok', 'Again - GET https://api.test/ok'])
+  })
+
+  it('numbers the later one when the same URL repeats without labels', () => {
+    const xml = render([
+      { file: 'a.void', result: ok() },
+      { file: 'a.void', result: ok() },
+      { file: 'a.void', result: ok() },
+    ])
+    expect(names(xml)).toEqual(['GET https://api.test/ok', 'GET https://api.test/ok #2', 'GET https://api.test/ok #3'])
+  })
+
+  it('keeps names unique when the same label and URL appear twice', () => {
+    const xml = render([
+      { file: 'a.void', label: 'Login', result: ok() },
+      { file: 'a.void', label: 'Login', result: ok() },
+    ])
+    expect(names(xml)).toEqual(['Login - GET https://api.test/ok', 'Login - GET https://api.test/ok #2'])
+  })
+
+  it('does not reuse a name that another request already has', () => {
+    const xml = render([
+      { file: 'a.void', result: ok() },
+      { file: 'a.void', result: ok() },
+      { file: 'a.void', result: ok({ url: 'https://api.test/ok #2' }) },
+    ])
+    const all = names(xml)
+    expect(new Set(all).size).toBe(3)
+    // The request that really is called "... #2" keeps that name; the repeat moves on to #3.
+    expect(all).toEqual(['GET https://api.test/ok', 'GET https://api.test/ok #3', 'GET https://api.test/ok #2'])
+  })
+
+  it('only numbers repeats inside one file', () => {
+    const xml = render([
+      { file: 'a.void', result: ok() },
+      { file: 'b.void', result: ok() },
+    ])
+    expect(names(xml)).toEqual(['GET https://api.test/ok', 'GET https://api.test/ok'])
+  })
+
+  it('puts the label before the method and keeps the iteration suffix', () => {
+    const xml = render([
+      { file: 'a.void', label: 'Login', iteration: 1, result: ok() },
+      { file: 'a.void', label: 'Login', iteration: 2, result: ok() },
+      { file: 'a.void', label: 'Again', iteration: 1, result: ok() },
+    ])
+    expect(names(xml)).toEqual([
+      'Login - GET https://api.test/ok (iteration 1)',
+      'Login - GET https://api.test/ok (iteration 2)',
+      'Again - GET https://api.test/ok (iteration 1)',
+    ])
+  })
+
+  it('escapes < & " in a label', () => {
+    const xml = render([{ file: 'a.void', label: `<Log> & "in"`, result: ok() }])
+    expect(xml).toContain('name="&lt;Log&gt; &amp; &quot;in&quot; - GET https://api.test/ok"')
+    expect(xml).not.toContain('<Log>')
   })
 })

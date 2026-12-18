@@ -777,8 +777,9 @@ voiden-runner run ./tests/ --junit ./results/
 
 The report has one `<testsuite>` per `.void` file and one `<testcase>` per
 request (`name` is `METHOD url`, plus `(iteration n)` in a [`--data`](#data-driven-runs) run;
-`classname` is the file, relative to the working directory). Each test case is
-exactly one of:
+`classname` is the file, relative to the working directory). When the request sits in a
+section with a label (a request separator), the label comes first: `Login - GET https://api.test/ok`.
+Each test case is exactly one of:
 
 - **passed** — no child element
 - **`<failure>`** — one or more assertions failed; the body lists each with its
@@ -786,6 +787,11 @@ exactly one of:
 - **`<error>`** — the request itself did not succeed: a network/runner error, or
   an unsuccessful response (non-2xx/3xx) that has no failed assertion to blame.
   An error takes precedence over a failure, so a test case is never counted twice.
+
+Names are unique within a suite, because GitLab and some other tools keep only the first
+test case with a given name, which could hide a failing repeat. When two requests in one file still
+end up with the same name (the same method and URL with no labels, or the same label twice), the
+later ones get ` #2`, ` #3`, and so on. A name that is already unique is left as it is.
 
 Request and response headers and bodies are never written to the JUnit file, so
 it is safe to publish as a CI artifact; assertion values are truncated to 200
@@ -797,6 +803,9 @@ name.
 ```bash
 voiden-runner run ./tests/ --html ./results/report.html
 ```
+
+A request in a labelled section shows the label after the file name on its card, in this report
+and in the `--mail` email.
 
 Writes the same HTML report that `--mail` sends, minus the email attachment footer, to a file. Unlike
 JUnit, it includes request and response headers and bodies (the same as `--csv`),

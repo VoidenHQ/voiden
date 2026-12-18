@@ -122,13 +122,17 @@ function detailsBlock(result: RunResult): string {
   </details>`
 }
 
-function resultCard(file: string, result: RunResult, iteration?: number): string {
+function resultCard(file: string, result: RunResult, iteration?: number, label?: string): string {
   const ok        = result.success
   const iconColor = ok ? '#7fd0b2' : '#ee8da0'
   const icon      = ok ? '&#x2713;' : '&#x2717;'
   const filename  = file.split('/').pop() ?? file
   const durStr    = result.durationMs > 0 ? fmtMs(result.durationMs) : ''
   const sizeStr   = result.size !== undefined ? ` &middot; ${fmtBytes(result.size)}` : ''
+
+  const sectionLabel = label
+    ? `<span style="color:#9fb0d0;font-size:12px;font-weight:400"> &middot; ${esc(label)}</span>`
+    : ''
 
   const iterationLabel = iteration !== undefined
     ? `<span style="color:#67728c;font-size:12px;font-weight:400"> &middot; iteration ${iteration}</span>`
@@ -154,7 +158,7 @@ function resultCard(file: string, result: RunResult, iteration?: number): string
     <div style="padding:13px 16px;display:flex;align-items:flex-start;gap:12px">
       <span style="color:${iconColor};font-size:16px;font-weight:700;line-height:1.3;flex-shrink:0">${icon}</span>
       <div style="flex:1;min-width:0">
-        <div style="color:#e8eefc;font-size:14px;font-weight:500;margin-bottom:4px">${esc(filename)}${iterationLabel}</div>
+        <div style="color:#e8eefc;font-size:14px;font-weight:500;margin-bottom:4px">${esc(filename)}${sectionLabel}${iterationLabel}</div>
         <div style="color:#7f8aa3;font-size:12px;word-break:break-all">${methodBadge}${esc(result.url || '—')}</div>
       </div>
       <div style="text-align:right;flex-shrink:0;padding-left:12px">
@@ -177,8 +181,8 @@ export function buildHtml(
   const failed = results.length - passed
   const durStr = totalMs > 0 ? ` &middot; ${fmtMs(totalMs)} total` : ''
 
-  const failedCards = results.filter(r => !r.result.success).map(r => resultCard(r.file, r.result, r.iteration)).join('')
-  const passedCards = results.filter(r =>  r.result.success).map(r => resultCard(r.file, r.result, r.iteration)).join('')
+  const failedCards = results.filter(r => !r.result.success).map(r => resultCard(r.file, r.result, r.iteration, r.label)).join('')
+  const passedCards = results.filter(r =>  r.result.success).map(r => resultCard(r.file, r.result, r.iteration, r.label)).join('')
 
   const parts: string[] = []
   if (attachments.csv)  parts.push('CSV')
