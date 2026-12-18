@@ -118,3 +118,6 @@ export {
   previewRowIndex,
   dataRowContext,
 } from './dataBlock.js'
+
+export type { OpenApiExportFile, OpenApiExportOptions, OpenApiExportResult, OpenApiExportWarning } from './openapiExport.js'
+export { exportOpenApi } from './openapiExport.js'
