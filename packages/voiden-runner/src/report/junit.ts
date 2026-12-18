@@ -2,6 +2,7 @@ import { writeFileSync, mkdirSync } from 'fs'
 import { dirname, isAbsolute, relative, sep } from 'path'
 import type { RunEntry, RunResult } from '../types.js'
 import { resolveReportPath } from './outputPath.js'
+import { maskSecrets } from './maskSecrets.js'
 
 // --- XML helpers ---
 
@@ -182,6 +183,7 @@ export function exportToJunit(
   results: RunEntry[],
   outputPath: string,
 ): string {
+  results = maskSecrets(results)
   outputPath = resolveReportPath(outputPath, 'xml')
 
   const suites = new Map<string, TestCase[]>()
