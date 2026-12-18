@@ -246,6 +246,21 @@ const GROUPS: Group[] = [
             .focus(editor.state.doc.resolve(range.from + 1).pos)
             .run();
         },
+      },
+      {
+        name: "data",
+        label: "Data",
+        iconName: "Table",
+        aliases: ["csv", "iteration", "data-driven"],
+        slash: "/data",
+        description: "Run every request once per row of a .csv, .json or .yaml file",
+        action: (editor) => {
+          const range = {
+            from: editor.state.selection.$from.pos,
+            to: editor.state.selection.$to.pos,
+          };
+          editor.chain().focus().deleteRange(range).insertContent({ type: "data" }).run();
+        },
       }
     ],
   },

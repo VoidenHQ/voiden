@@ -6,13 +6,15 @@
  */
 
 import { Editor } from "@tiptap/core";
-import { sendRequestHybrid } from "./sendRequestHybrid";
+import { sendRequestHybrid, prepareSecureRequestState, type PreparedSecureRequest, type PrepareOptions } from "./sendRequestHybrid";
+import { getRuntimeVariablesMap } from "./getRequestFromJson";
 import type { RequestBuildHandler, ResponseProcessHandler, ResponseSection } from "@voiden/sdk/ui";
 import { requestLogger } from "@/core/lib/logger";
 import { useResponseStore } from "./stores/responseStore";
 import { getFirstSectionLabel } from "@/core/editors/voiden/extensions/sectionIndicator";
 import { expandLinkedBlocksInDoc, expandLinkedFilesInDoc } from "@/core/editors/voiden/utils/expandLinkedBlocks";
 import { injectInheritedBlocks } from "./utils/injectInheritedBlocks";
+import { findDataBlockAttrs, loadPreviewDataRow, resolveDataVariables, type DataRowContext } from "./dataRows";
 
 interface RequestOrchestrator {
   /** Registered request build handlers from plugins */
@@ -54,6 +56,21 @@ export class NotARequestError extends Error {
   }
 }
 
+export interface BuiltRequest {
+  /** The request object produced by the plugin handler chain */
+  request: any;
+  /** Section-scoped editor proxy whose getJSON() returns the expanded section */
+  handlerEditor: Editor;
+  resolvedSectionIndex?: number;
+  resolvedColorIndex?: number;
+  resolvedSectionLabel?: string;
+}
+
+export interface PreparedRequest extends PreparedSecureRequest {
+  /** Enabled and disabled capture rows of the section (runtime-variables block) */
+  captures: any[];
+}
+
 export interface RequestExecuteOptions {
   /** ProseMirror position of the request section to execute (for multi-request docs) */
   sectionPos?: number;
@@ -61,6 +78,63 @@ export interface RequestExecuteOptions {
   sectionIndex?: number;
   /** Absolute path of the .void file being executed — used to resolve inherited configs */
   filePath?: string;
+  /**
+   * The data row to resolve `{{data.<column>}}` with. Leave it out to use the
+   * file's data block preview row (a single Send); pass null to run without
+   * one. Run All passes each row in turn.
+   */
+  dataRow?: DataRowContext | null;
+}
+
+/** Applies `substitute` to every string field of a built request that can hold a `{{...}}` placeholder. */
+function substituteRequestStrings(request: any, substitute: (text: string) => string): void {
+  if (typeof request.url === 'string') request.url = substitute(request.url);
+  if (typeof request.body === 'string') request.body = substitute(request.body);
+  if (Array.isArray(request.headers)) {
+    request.headers = request.headers.map((h: any) => ({ ...h, value: substitute(String(h.value ?? '')) }));
+  }
+  if (Array.isArray(request.params)) {
+    request.params = request.params.map((p: any) => ({ ...p, value: substitute(String(p.value ?? '')) }));
+  }
+  if (Array.isArray(request.path_params)) {
+    request.path_params = request.path_params.map((p: any) => ({ ...p, value: substitute(String(p.value ?? '')) }));
+  }
+  // Binary file path (restFile / fileLink) — file path can be a {{VAR}} reference
+  if (typeof request.binary === 'string') {
+    request.binary = substitute(request.binary);
+  } else if (Array.isArray(request.binary)) {
+    request.binary = request.binary.map((b: any) => typeof b === 'string' ? substitute(b) : b);
+  }
+  // Multipart body params — substitute values for both text and file entries
+  if (Array.isArray(request.body_params)) {
+    request.body_params = request.body_params.map((p: any) => ({
+      ...p,
+      value: typeof p.value === 'string' ? substitute(p.value) : p.value,
+    }));
+  }
+}
+
+/** Applies `substitute` to every string inside a plain object or array. */
+function substituteDeep(value: any, substitute: (text: string) => string): any {
+  if (typeof value === 'string') return substitute(value);
+  if (Array.isArray(value)) return value.map((v) => substituteDeep(v, substitute));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, substituteDeep(v, substitute)]));
+  }
+  return value;
+}
+
+/**
+ * The data row a single Send uses: the preview row of the file's data block.
+ * The block applies to the whole file, so it is looked up in the full
+ * document (with linked blocks expanded), not just the request's section.
+ */
+async function previewDataRowFor(editor: Editor, filePath: string | undefined): Promise<DataRowContext | null> {
+  let doc: any = editor.getJSON();
+  if (!findDataBlockAttrs(doc) && doc.content?.some((n: any) => n.type === "linkedBlock")) {
+    doc = await expandLinkedBlocksInDoc(doc);
+  }
+  return loadPreviewDataRow(doc, filePath);
 }
 
 class RequestOrchestratorImpl implements RequestOrchestrator {
@@ -86,12 +160,19 @@ class RequestOrchestratorImpl implements RequestOrchestrator {
     this.responseSections.push(section);
   }
 
-  async executeRequest(editor: Editor, environment?: Record<string, string>, signal?: AbortSignal, options?: RequestExecuteOptions, onRequestBuilt?: () => void): Promise<any> {
-    requestLogger.info("Starting request execution");
+  /**
+   * Build a request through the plugin chain without sending it: resolves the
+   * section, expands linked/inherited blocks, runs every registered request
+   * handler and applies scenario env overrides. Throws NotARequestError when
+   * the section holds no request.
+   */
+  async buildRequest(editor: Editor, environment?: Record<string, string>, options?: RequestExecuteOptions & Pick<PrepareOptions, 'keepEnvVariables'>): Promise<BuiltRequest> {
     this.currentRequestOptions = options || {};
-    // Resolve only the executing file's ancestor .env files, including when no
-    // workspace environment has been selected.
-    if (options?.filePath && window.electron?.env?.forRequest) {
+    if (options?.keepEnvVariables) {
+      environment = undefined;
+    } else if (options?.filePath && window.electron?.env?.forRequest) {
+      // Resolve only the executing file's ancestor .env files, including when no
+      // workspace environment has been selected.
       environment = await window.electron.env.forRequest(options.filePath);
     }
 
@@ -239,35 +320,26 @@ class RequestOrchestratorImpl implements RequestOrchestrator {
     // active environment is selected in the UI.
     if (request?.__envOverride && Object.keys(request.__envOverride).length > 0) {
       const env: Record<string, string> = request.__envOverride;
-      const substitute = (text: string): string =>
+      substituteRequestStrings(request, (text: string): string =>
         text.replace(/\{\{([^}]+)\}\}/g, (match, varName) => {
           const key = varName.trim();
           return Object.prototype.hasOwnProperty.call(env, key) ? env[key] : match;
-        });
-      if (typeof request.url === 'string') request.url = substitute(request.url);
-      if (typeof request.body === 'string') request.body = substitute(request.body);
-      if (Array.isArray(request.headers)) {
-        request.headers = request.headers.map((h: any) => ({ ...h, value: substitute(String(h.value ?? '')) }));
-      }
-      if (Array.isArray(request.params)) {
-        request.params = request.params.map((p: any) => ({ ...p, value: substitute(String(p.value ?? '')) }));
-      }
-      if (Array.isArray(request.path_params)) {
-        request.path_params = request.path_params.map((p: any) => ({ ...p, value: substitute(String(p.value ?? '')) }));
-      }
-      // Binary file path (restFile / fileLink) — file path can be a {{VAR}} reference
-      if (typeof request.binary === 'string') {
-        request.binary = substitute(request.binary);
-      } else if (Array.isArray(request.binary)) {
-        request.binary = request.binary.map((b: any) => typeof b === 'string' ? substitute(b) : b);
-      }
-      // Multipart body params — substitute values for both text and file entries
-      if (Array.isArray(request.body_params)) {
-        request.body_params = request.body_params.map((p: any) => ({
-          ...p,
-          value: typeof p.value === 'string' ? substitute(p.value) : p.value,
         }));
-      }
+    }
+
+    // {{data.<column>}} from the file's data block: the row Run All passes,
+    // or the block's preview row for a single Send. A column the row doesn't
+    // have stays as written and is blocked as unresolved before sending.
+    const dataRow = request?.url
+      ? (options?.dataRow !== undefined ? options.dataRow : await previewDataRowFor(editor, options?.filePath))
+      : null;
+    if (dataRow) {
+      const substituteData = (text: string) => resolveDataVariables(text, dataRow.row);
+      substituteRequestStrings(request, substituteData);
+      // Auth settings are resolved later (sendRequestHybrid), against the environment only.
+      if (request.auth) request.auth = substituteDeep(request.auth, substituteData);
+      // Kept on the request for plugins, e.g. voiden.iteration in scripts.
+      request.__dataRow = { index: dataRow.index, total: dataRow.total, name: dataRow.name, row: dataRow.row };
     }
 
     // No registered plugin recognized a request-shaped block in this section
@@ -292,6 +364,43 @@ class RequestOrchestratorImpl implements RequestOrchestrator {
       throw new NotARequestError();
     }
 
+    return { request, handlerEditor, resolvedSectionIndex, resolvedColorIndex, resolvedSectionLabel };
+  }
+
+  /**
+   * Build a request and run the UI side of the send pipeline (Pre-processing,
+   * Request compilation and Pre-send hooks), returning the state that
+   * window.electron.request.sendSecure accepts. Nothing is sent, and no
+   * response handlers, history or runtime-variable capture run.
+   *
+   * For callers that send one request many times (the load-test plugin):
+   * prepare once, then call sendSecure repeatedly.
+   */
+  async prepareRequest(
+    editor: Editor,
+    environment?: Record<string, string>,
+    options?: RequestExecuteOptions & PrepareOptions,
+  ): Promise<PreparedRequest> {
+    const { request, handlerEditor } = await this.buildRequest(editor, environment, options);
+    // Capture rows of this section ({{$res.body.token}} → token), so callers that
+    // send repeatedly can evaluate them per response (see evaluateCaptures).
+    let captures: any[] = [];
+    try {
+      captures = (await getRuntimeVariablesMap(handlerEditor.getJSON() as any, undefined)) || [];
+    } catch (error) {
+      requestLogger.warn("Could not read capture rows:", error);
+    }
+    const prepared = await prepareSecureRequestState(request, handlerEditor, options?.filePath, {
+      keepProcessVariables: options?.keepProcessVariables,
+    });
+    return { ...prepared, captures };
+  }
+
+  async executeRequest(editor: Editor, environment?: Record<string, string>, signal?: AbortSignal, options?: RequestExecuteOptions, onRequestBuilt?: () => void): Promise<any> {
+    requestLogger.info("Starting request execution");
+    const { request, handlerEditor, resolvedSectionIndex, resolvedColorIndex, resolvedSectionLabel } =
+      await this.buildRequest(editor, environment, options);
+
     // Only now do we know this section is an actual request — let the caller
     // open the response panel. Deferred to here (instead of before building)
     // so empty/documentation-only sections never flash the panel open.
@@ -304,6 +413,11 @@ class RequestOrchestratorImpl implements RequestOrchestrator {
 
     if (!response) {
       throw new Error("No response received from request pipeline");
+    }
+
+    if (request.__dataRow) {
+      const { index, total, name } = request.__dataRow;
+      (response as any).__dataRow = { index, total, name };
     }
 
     // Attach section info so response handlers can link back to the originating section

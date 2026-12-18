@@ -1,15 +1,12 @@
 import { readFileSync, writeFileSync, existsSync, unlinkSync, mkdirSync } from 'fs'
 import { join } from 'path'
 import { STORE_DIR } from './plugins/store.js'
-import type { RunResult } from './types.js'
+import type { RunEntry } from './types.js'
 
 const RESULTS_PATH = join(STORE_DIR, 'results.json')
 const VARS_PATH = join(STORE_DIR, '.process.env.json')
 
-export interface SessionResult {
-  file: string
-  result: RunResult
-}
+export type SessionResult = RunEntry
 
 export function loadSessionResults(): SessionResult[] {
   if (!existsSync(RESULTS_PATH)) return []

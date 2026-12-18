@@ -1,6 +1,32 @@
 {
   "releases": [
     {
+      "version": "2.5.1-beta.1",
+      "date": "December 2026",
+      "whatsnew": [
+        {
+          "icon": "🍪",
+          "title": "Cookie Jar",
+          "description": "Cookies from responses are saved per project and sent automatically on later requests, in the app and from scripts with voiden.sendRequest()."
+        },
+        {
+          "icon": "📊",
+          "title": "Data Blocks and Data-Driven Runs",
+          "description": "Run a request once for every row of data and see every result together. From the CLI, pass --data <file> and export the run as a JUnit or HTML report for CI."
+        },
+        {
+          "icon": "⌨️",
+          "title": "Vim Mode",
+          "description": "Turn on Vim keybindings in Settings to edit documents and code blocks the way you already type."
+        },
+        {
+          "icon": "🛡️",
+          "title": "Security Hardening and Fixes",
+          "description": "Verified Linux updates, a stricter content policy, a prompt before uploading files from outside the project, plus fixes for assertions, Run All and gRPC."
+        }
+      ]
+    },
+    {
       "version": "2.5.0",
       "date": "December 2026",
       "whatsnew": [

@@ -1,4 +1,5 @@
 import { ipcMain, app } from "electron";
+import { joinSafeSegment } from "../safePath";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -117,7 +118,12 @@ export function registerThemeIpcHandlers() {
 
   ipcMain.handle("themes:load", async (_event, themeId: string): Promise<Theme | null> => {
     const themesDir = getUserThemesDirectory();
-    const themePath = path.join(themesDir, `${themeId}.json`);
+    let themePath: string;
+    try {
+      themePath = joinSafeSegment(themesDir, themeId, ".json");
+    } catch {
+      return null;
+    }
 
     try {
       if (!fs.existsSync(themePath)) {

@@ -45,8 +45,6 @@ export const cmdAll = Extension.create({
     },
 
     addProseMirrorPlugins() {
-        let cmdKeyPressed = false;
-
         return [
             new Plugin({
                 key: new PluginKey('cmdAllShortcut'),
@@ -54,13 +52,12 @@ export const cmdAll = Extension.create({
                 props: {
                     handleDOMEvents: {
                         keydown: (view, event) => {
-                            if (event.key === 'Meta' || event.key === 'Control') {
-                                cmdKeyPressed = true;
-                                return false;
-                            }
-
+                            // Read the modifier state from the event itself. A flag set on
+                            // the Control/Meta keydown goes stale when its keyup never
+                            // reaches the editor (e.g. after Ctrl+S), and then a plain "a"
+                            // was handled as Ctrl+A (#681).
                             const isSelectAll =
-                                (event.metaKey || event.ctrlKey || cmdKeyPressed) &&
+                                (event.metaKey || event.ctrlKey) &&
                                 (event.key === 'a' || event.key === 'A');
 
                             if (!isSelectAll) {
@@ -132,19 +129,6 @@ export const cmdAll = Extension.create({
                             // Default: let ProseMirror select all
                             return false;
                         },
-
-                        keyup: (view, event) => {
-                            if (event.key === 'Meta' || event.key === 'Control' ||
-                                event.key === 'a' || event.key === 'A') {
-                                cmdKeyPressed = false;
-                            }
-                            return false;
-                        },
-
-                        blur: () => {
-                            cmdKeyPressed = false;
-                            return false;
-                        }
                     }
                 },
             }),

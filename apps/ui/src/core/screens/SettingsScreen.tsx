@@ -1919,6 +1919,18 @@ export const SettingsScreen = () => {
                   }
                 />
               )}
+              {matchesSearch("Vim mode keybindings vi modal normal insert visual editor") && (
+                <Row
+                  title="Vim mode"
+                  description="Use Vim keybindings in .void documents and in Markdown, JSON, YAML and code editors. Off by default. The current mode shows in the status bar, and :w saves the file."
+                  control={
+                    <Toggle
+                      checked={settings.editor?.vim_mode ?? false}
+                      onChange={(v) => save({ editor: { vim_mode: v } })}
+                    />
+                  }
+                />
+              )}
               {matchesSearch("Pending Tabs preview tab single click file explorer italic") && (
                 <Row
                   title="Pending Tabs"

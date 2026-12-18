@@ -6,7 +6,8 @@
  * Supports both core (bundled) and community (dynamic require) extensions.
  */
 
-import { ipcMain, shell, BrowserWindow, IpcMainInvokeEvent } from "electron";
+import { ipcMain, BrowserWindow, IpcMainInvokeEvent } from "electron";
+import { openExternalSafely } from "./safeExternal";
 import path from "node:path";
 import type {
   ElectronExtensionContext,
@@ -18,6 +19,8 @@ import { app } from "electron";
 import { replaceVariablesSecure } from "./env";
 import { registerVariableProvider, unregisterVariableProviders, type VariableResolver } from "./variableProviders";
 import { registerPluginExecutor, unregisterPluginExecutors, type PluginExecutor } from "./pluginExecutors";
+import { sendScriptRequestFromMain, type ScriptMainRequestParams } from "./ipc/request";
+import type { ScriptResponse } from "@voiden/executors";
 import { getActiveProject } from "./state";
 import type { ExtensionData } from "../shared/types";
 import { logger } from "./logger";
@@ -88,6 +91,19 @@ function createContextForExtension(extensionId: string): {
     registerExecutor(protocol: string, execute: PluginExecutor) {
       return registerPluginExecutor(extensionId, protocol, execute);
     },
+    /**
+     * Send an HTTP/HTTPS request through Voiden's secure main-process pipeline,
+     * honoring active environment, folder `.env`, runtime/in-flight variables,
+     * proxy settings, TLS verification, and client certificates.
+     *
+     * @param options Request options and Electron context for variable/project resolution.
+     * @returns Normalized response matching `voiden.response` plus `ok`.
+     * @example
+     * const res = await ctx.request.send({ request: { url: '{{API}}/me' }, event });
+     */
+    send(options: ScriptMainRequestParams): Promise<ScriptResponse> {
+      return sendScriptRequestFromMain(options);
+    },
   };
 
   const context: ElectronExtensionContext & { request: typeof request } = {
@@ -119,7 +135,7 @@ function createContextForExtension(extensionId: string): {
     // ── Shell API ─────────────────────────────────────────────────
     shell: {
       openExternal(url: string) {
-        return shell.openExternal(url);
+        return openExternalSafely(url);
       },
     },
 

@@ -32,6 +32,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useEditorEnhancementStore } from "@/plugins";
 import { unifiedSearchField } from "@/core/editors/voiden/search/cmHighlightEffect";
 import { useEnvironments } from "@/core/environment/hooks";
+import { vimCodeMirrorExtension } from "@/core/editors/vim/codemirror/cmVim";
 import { useVoidVariableData } from "@/core/runtimeVariables/hook/useVariableCapture.tsx";
 
 interface SearchQuerySpec {
@@ -401,6 +402,7 @@ export const CodeEditor = ({
       // DOM layout that hangs the browser. Wrapping keeps each visual row
       // viewport-width wide and CodeMirror only renders visible rows.
       EditorView.lineWrapping,
+      vimCodeMirrorExtension, // Vim keybindings; inert until Settings > Editor > Vim mode is on
       ...codemirrorExtensionsFromStore, // Add dynamic extensions from plugins
       // Custom inline linter from validateFn prop (skip for large content)
       ...(!isLargeContent && validateFn ? [

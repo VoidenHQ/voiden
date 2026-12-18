@@ -1,6 +1,6 @@
 import { writeFileSync, statSync, existsSync, mkdirSync } from 'fs'
 import { join, resolve, dirname } from 'path'
-import type { RunResult, CliReportEntry } from '../types.js'
+import type { RunEntry, CliReportEntry } from '../types.js'
 
 function resolveOutputPath(input: string): string {
   const abs = resolve(input)
@@ -46,16 +46,20 @@ const COLUMNS = [
 ]
 
 export function exportToCsv(
-  results: Array<{ file: string; result: RunResult }>,
+  results: RunEntry[],
   outputPath: string,
 ): string {
   outputPath = resolveOutputPath(outputPath)
-  const rows: string[] = [COLUMNS.join(',')]
+  // Results from a --data run get an Iteration column right after File.
+  const iterated = results.some(r => r.iteration !== undefined)
+  const columns = iterated ? ['File', 'Iteration', ...COLUMNS.slice(1)] : COLUMNS
+  const rows: string[] = [columns.join(',')]
 
-  for (const { file, result } of results) {
+  for (const { file, iteration, result } of results) {
     const { passed, failed, detail } = assertionSummary(result.reportEntries)
     rows.push([
       file,
+      ...(iterated ? [String(iteration ?? '')] : []),
       result.protocol,
       result.method ?? '',
       result.url,
