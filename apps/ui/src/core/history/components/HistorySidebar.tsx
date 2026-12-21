@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import ReactCodeMirror from '@uiw/react-codemirror';
+import { urlLabel } from '../urlLabel';
 import { useHistoryStore } from '../historyStore';
 import { readHistory, clearHistory, checkAttachmentChanges, AttachmentChange } from '../historyManager';
 import { getProjectPathFn, importCurlFn } from '../pipelineHooks';
@@ -336,11 +337,7 @@ const EntryCard: React.FC<EntryCardProps> = ({ entry, isCopied, query, sourceFil
   const bytes = meta.bytesContent;
   const status = meta.error ? 'ERR' : String(meta.statusCode ?? '—');
 
-  let urlDisplay = url;
-  try {
-    const u = new URL(url);
-    urlDisplay = u.host + u.pathname;
-  } catch { }
+  const urlDisplay = urlLabel(url);
 
   const q = query.toLowerCase();
   const matchInHeaders = q ? entry.request?.headers?.some(
@@ -744,8 +741,10 @@ export const HistorySidebar: React.FC = () => {
         const title = `replay-${base}-${dt}.void`;
 
         if (!importCurlFn) return;
-        const curl = buildCurlForEntry(entry, projectPath ?? undefined);
-        await importCurlFn(title, curl);
+        // The WebSocket and gRPC commands can't carry Basic auth with variables, so it is added as a block.
+        const { entry: replayed, authNode } = entry.source ? takeBasicAuthNode(entry) : { entry, authNode: undefined };
+        const curl = buildCurlForEntry(replayed, projectPath ?? undefined);
+        await importCurlFn(title, curl, { variablesFrom: activeSource ?? undefined, authNode });
       } catch { }
     });
   }, [activeSource, guardAttachments, switchEnvironment, projectPath]);

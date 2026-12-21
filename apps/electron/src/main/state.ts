@@ -786,6 +786,7 @@ export const ipcStateHandlers = () => {
             title,
             content: autosavedContent || "",
             isAutosaved: !!autosavedContent,
+            variablesFrom: tab.variablesFrom,
           };
         }
 

@@ -8,12 +8,18 @@ import type { HistoryEntry } from './types';
 export const encodeBasicTemplate = (username: string, password: string): string =>
   `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`;
 
-/** The `user:password` text of a header saved by encodeBasicTemplate, or undefined for any other header. */
-export function decodeBasicTemplate(key: string, value: string): string | undefined {
-  if (key.trim().toLowerCase() !== 'authorization') return undefined;
+/** The `user:password` text of a Basic auth header, or undefined for any other header. */
+export function decodeBasicHeader(key: string, value: string): string | undefined {
+  if (key?.trim().toLowerCase() !== 'authorization') return undefined;
   const encoded = /^Basic\s+([A-Za-z0-9+/=]+)$/i.exec(value)?.[1];
   const text = encoded ? Buffer.from(encoded, 'base64').toString('utf8') : '';
-  return /\{\{[^{}]+\}\}/.test(text) && text.includes(':') ? text : undefined;
+  return text.includes(':') ? text : undefined;
+}
+
+/** The same, but only for a header saved by encodeBasicTemplate: one with variable names in it. */
+export function decodeBasicTemplate(key: string, value: string): string | undefined {
+  const text = decodeBasicHeader(key, value);
+  return text && /\{\{[^{}]+\}\}/.test(text) ? text : undefined;
 }
 
 const cell = (text: string) => ({

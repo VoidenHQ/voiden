@@ -127,13 +127,14 @@ export const useSendRestRequest = (_editor: Editor) => {
         }
 
         const filePath = activeDocument?.source ?? undefined;
+        const variablesFrom = activeDocument?.variablesFrom;
         const response = await requestOrchestrator.executeRequest(
           editor,
           activeEnv,
           abortControllerRef.current.signal,
           sectionIndex !== undefined
-            ? { sectionIndex, filePath }
-            : { sectionPos: cursorPos, filePath },
+            ? { sectionIndex, filePath, variablesFrom }
+            : { sectionPos: cursorPos, filePath, variablesFrom },
           onRequestBuilt
         );
 
@@ -307,7 +308,7 @@ export const useSendRestRequest = (_editor: Editor) => {
             editor,
             activeEnv,
             signal,
-            { sectionIndex: sectionIdx, filePath: activeDocument?.source ?? undefined, dataRow },
+            { sectionIndex: sectionIdx, filePath: activeDocument?.source ?? undefined, variablesFrom: activeDocument?.variablesFrom, dataRow },
             onRequestBuilt
           );
           if (signal.aborted) break rows;
@@ -403,7 +404,7 @@ export const useSendRestRequest = (_editor: Editor) => {
           editor,
           activeEnv,
           abortControllerRef.current.signal,
-          { sectionIndex, filePath: activeDocument?.source ?? undefined },
+          { sectionIndex, filePath: activeDocument?.source ?? undefined, variablesFrom: activeDocument?.variablesFrom },
           onRequestBuilt
         );
         queryClient.invalidateQueries({ queryKey: ["void-variable-keys"] });

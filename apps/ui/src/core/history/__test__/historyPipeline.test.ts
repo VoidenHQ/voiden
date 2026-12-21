@@ -6,7 +6,7 @@ vi.mock('@/core/editors/voiden/utils/expandLinkedBlocks', () => ({
 
 import { hookRegistry, PipelineStage } from '@/core/request-engine/pipeline';
 import { prepareSecureRequestState } from '@/core/request-engine/sendRequestHybrid';
-import { initHistoryContext, registerHistoryHooks } from '../pipelineHooks';
+import { initHistoryContext, registerHistoryHooks, nameSessionValues } from '../pipelineHooks';
 import { historyAdapterRegistry } from '../adapterRegistry';
 
 const FILE = '/project/folder/a.void';
@@ -182,5 +182,66 @@ describe('history entries saved from the real pipeline', () => {
       body_params: [{ key: 'f', type: 'file', value: '/project/uploads/a.png', enabled: true }],
     });
     expect(entry.request.fileAttachments[0].path).toBe('/project/uploads/a.png');
+  });
+
+  describe('WebSocket and gRPC sessions, which are saved when they end', () => {
+    const start = (request: any) => prepareSecureRequestState(
+      { protocolType: 'wss', method: 'WSS', headers: [], params: [], ...request },
+      { storage: { source: FILE } } as any,
+      FILE,
+    );
+    const session = (url: string, value: string, messages: any[] = []): any => ({
+      id: '1', timestamp: 1, meta: { label: `WSS ${url}`, url },
+      requestState: { method: 'WSS', url, headers: [{ key: 'X-Value', value }] },
+      responseState: { body: JSON.stringify(messages, null, 2) },
+    });
+
+    it('saves names, in messages too', async () => {
+      envs.staging = { WS: 'wss://staging.test', TOKEN: 'ws-"secret"-1' };
+      processVars = { session: 'ws-session-1' };
+      await start({ url: '{{WS}}/chat', headers: header('{{TOKEN}} {{process.session}}') });
+      const entry = await nameSessionValues(
+        session('wss://staging.test/chat', 'ws-"secret"-1 ws-session-1', [
+          { kind: 'sent', data: JSON.stringify({ token: 'ws-"secret"-1' }) },
+        ]),
+        FILE,
+      );
+      expect(entry.requestState).toMatchObject({ url: '{{WS}}/chat', headers: [{ key: 'X-Value', value: '{{TOKEN}} {{process.session}}' }] });
+      expect((entry.responseState as any).body).not.toContain('secret');
+      expect(JSON.parse((entry.responseState as any).body)).toHaveLength(1);
+      expect(entry.env?.name).toBe('staging');
+    });
+
+    it('uses the values the session started with when two are open for one file', async () => {
+      envs = { staging: { WS: 'wss://staging.test', TOKEN: 'staging-secret' }, prod: { WS: 'wss://prod.test', TOKEN: 'prod-secret' } };
+      await start({ url: '{{WS}}/chat', headers: header('{{TOKEN}}') });
+      activeEnv = 'prod';
+      await start({ url: '{{WS}}/chat', headers: header('{{TOKEN}}') });
+      const first = await nameSessionValues(session('wss://staging.test/chat', 'staging-secret'), FILE);
+      expect(first.env?.name).toBe('staging');
+      expect((first.requestState as any).headers[0].value).toBe('{{TOKEN}}');
+    });
+
+    it('covers Basic auth', async () => {
+      envs.staging = { PASS: 'ws-basic-pass' };
+      await start({ url: 'wss://a.test', auth: { enabled: true, type: 'basic-auth', config: { username: 'alice', password: '{{PASS}}' } } });
+      const entry = await nameSessionValues(session('wss://a.test', `Basic ${btoa('alice:ws-basic-pass')}`), FILE);
+      expect(atob((entry.requestState as any).headers[0].value.slice(6))).toBe('alice:{{PASS}}');
+    });
+  });
+
+  it('resolves a replay with the variables of the file it came from', async () => {
+    folderEnv = { FOLDER_ONLY: 'folder-secret-1' };
+    const { requestState, metadata } = await prepareSecureRequestState(
+      { protocolType: 'rest', method: 'GET', url: 'https://a.test/{{FOLDER_ONLY}}', headers: [], params: [] } as any,
+      { storage: { source: null } } as any,
+      FILE,
+    );
+    await hookRegistry.executeHooks(PipelineStage.PostProcessing, {
+      requestState, responseState: { status: 200, headers: [], body: 'folder-secret-1' }, metadata,
+    });
+    const entry = JSON.parse([...written.values()][0]).entries[0];
+    expect(entry.response.body).toBe('{{FOLDER_ONLY}}');
+    expect(entry.variablesFrom).toBe(FILE); // so a replay of the replay still finds them
   });
 });

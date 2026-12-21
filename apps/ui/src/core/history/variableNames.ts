@@ -17,7 +17,7 @@ const DISTINCTIVE_LENGTH = 16;
 const PLACEHOLDER = /\{\{\s*([^{}$\s][^{}]*?)\s*\}\}/g;
 
 /** Describe files on disk or the format, not what was sent. Changing them breaks replay and display. */
-const UNTOUCHED_KEYS = new Set(['fileAttachments', 'contentType', 'method']);
+const UNTOUCHED_KEYS = new Set(['fileAttachments', 'contentType', 'method', 'grpcMeta']);
 
 /** Maps every string in plain objects and arrays. Files, buffers and other objects are left alone. */
 function mapStrings(node: any, map: (text: string) => string): any {
@@ -33,6 +33,16 @@ export class VariableNames {
   private names = new Set<string>();
   /** Value → the text to save instead of it. */
   private values = new Map<string, string>();
+  private basicAuth?: { username: string; password: string };
+
+  /** Note a value directly. The first name given for a value is kept. */
+  add(name: string, value: string): void {
+    if (value.length >= MIN_VALUE_LENGTH) this.addText(value, `{{${name}}}`);
+  }
+
+  addText(value: string, replacement: string): void {
+    if (!this.values.has(value)) this.values.set(value, replacement);
+  }
 
   /** Note the variables used in `source` (a request, or its auth settings). */
   collect(source: unknown): void {
@@ -42,12 +52,23 @@ export class VariableNames {
     });
   }
 
-  /** Basic auth is base64 by now, so its variables can only be recognised by the whole header. */
-  collectBasicAuth(auth: any, headers: any[] | undefined): void {
+  /** Basic auth is sent as base64, so its variables can only be recognised by the whole header. */
+  collectAuth(auth: any): void {
+    this.collect(auth?.config);
     const { username = '', password = '' } = auth?.config ?? {};
-    if (!auth?.enabled || auth.type !== 'basic-auth' || !`${username}${password}`.includes('{{')) return;
-    const header = headers?.find((h) => h.key === 'Authorization' && String(h.value).startsWith('Basic '));
-    if (header) this.values.set(header.value, encodeBasicTemplate(username, password));
+    if (auth?.enabled && auth.type === 'basic-auth' && `${username}${password}`.includes('{{')) {
+      this.basicAuth = { username, password };
+    }
+  }
+
+  /** Notes the header Basic auth is sent as, with the variables as they are now. */
+  async readBasicAuth(filePath: string | null): Promise<void> {
+    if (!this.basicAuth) return;
+    const { username, password } = this.basicAuth;
+    const resolve = async (text: string) => replaceProcessVariablesInText(
+      (await (window as any).electron?.env?.replaceVariables(text, filePath ?? undefined)) ?? text,
+    );
+    this.addText(encodeBasicTemplate(await resolve(username), await resolve(password)), encodeBasicTemplate(username, password));
   }
 
   /** Runtime variables change while a request runs, so this is called at each point they are used. */
@@ -76,21 +97,43 @@ export class VariableNames {
     }));
   }
 
-  /** Put the names back wherever a value appears in the entry. */
-  restore(entry: HistoryEntry): HistoryEntry {
+  /** The forms a value can take in an entry, and one pattern that finds them all. */
+  private search(): { forms: Map<string, string>; pattern: RegExp } | undefined {
     const forms = new Map<string, string>();
+    const escape = (text: string) => JSON.stringify(text).slice(1, -1);
     for (const [value, name] of this.values) {
-      for (const form of [value, encodeURIComponent(value), JSON.stringify(value).slice(1, -1)]) {
+      // Escaped twice: a JSON message inside the JSON log of a WebSocket session.
+      for (const form of [value, encodeURIComponent(value), escape(value), escape(escape(value))]) {
         if (!forms.has(form)) forms.set(form, name);
       }
     }
-    if (forms.size === 0) return entry;
+    if (forms.size === 0) return undefined;
 
     // One pass, longest value first. Existing placeholders match first, so nothing inside them changes.
     const pattern = new RegExp(
       ['\\{\\{[^{}]*\\}\\}', ...[...forms.keys()].sort((a, b) => b.length - a.length).map(toPattern)].join('|'),
       'g',
     );
+    return { forms, pattern };
+  }
+
+  /** How many different names have their value in `text`. */
+  countIn(text: string): number {
+    const search = this.search();
+    if (!search) return 0;
+    return new Set((text.match(search.pattern) ?? []).map((match) => search.forms.get(match)).filter(Boolean)).size;
+  }
+
+  restoreText(text: string): string {
+    const search = this.search();
+    return search ? text.replace(search.pattern, (match) => search.forms.get(match) ?? match) : text;
+  }
+
+  /** Put the names back wherever a value appears in the entry. */
+  restore(entry: HistoryEntry): HistoryEntry {
+    const search = this.search();
+    if (!search) return entry;
+    const { forms, pattern } = search;
     const replaceIn = (text: string, isResponse: boolean) =>
       text.replace(pattern, (match, offset: number) => {
         const name = forms.get(match);

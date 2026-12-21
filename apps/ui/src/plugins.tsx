@@ -1330,7 +1330,7 @@ export const createPlugin = (
           const settings = await (window as any).electron?.userSettings?.get();
           if (settings?.history?.enabled === false) return;
           const retentionDays = Math.min(90, Math.max(1, settings?.history?.retention_days ?? 2));
-          const entry: HistoryEntry = {
+          let entry: HistoryEntry = {
             id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
             timestamp: Date.now(),
             source: extensionId,
@@ -1338,8 +1338,8 @@ export const createPlugin = (
           };
           // Plugins save when a session ends (WebSocket, gRPC), so this is the file's commit at that point.
           entry.git ??= await captureFileRevision(filePath);
-          const { captureEnvironment } = await import('@/core/history/replayEnvironment');
-          entry.env ??= await captureEnvironment();
+          const { nameSessionValues } = await import('@/core/history/pipelineHooks');
+          entry = await nameSessionValues(entry, filePath);
           const updated = await appendToHistory(projectPath, filePath, entry, retentionDays);
           const store = useHistoryStore.getState();
           if (store.currentFilePath === filePath) {
@@ -1679,12 +1679,12 @@ export const getPlugins = async () => {
         const settings = await (window as any).electron?.userSettings?.get();
         return settings?.projects?.default_directory || null;
       },
-      async (title: string, curlString: string) => {
+      async (title: string, curlString: string, { variablesFrom, authNode } = {}) => {
         const tabId = crypto.randomUUID();
         const tabTitle = title.endsWith('.void') ? title : `${title}.void`;
         const emptyDoc = JSON.stringify({ type: 'doc', content: [] });
         await window.electron?.autosave?.save(tabId, emptyDoc);
-        await window.electron?.state.addPanelTab('main', { id: tabId, type: 'document', title: tabTitle, source: null });
+        await window.electron?.state.addPanelTab('main', { id: tabId, type: 'document', title: tabTitle, source: null, ...(variablesFrom ? { variablesFrom } : {}) });
         await window.electron?.state.activatePanelTab('main', tabId);
         const qc = getQueryClient();
         qc.invalidateQueries({ queryKey: ['panel:tabs'], exact: false });
@@ -1699,6 +1699,9 @@ export const getPlugins = async () => {
               if (handled) break;
             }
             if (!handled) pasteOrchestrator.handlePatternText(editor.view, curlString);
+            if (authNode && editor.schema.nodes.auth) {
+              editor.commands.insertContentAt(editor.state.doc.content.size, authNode);
+            }
             // Importing replaces the whole document, which leaves everything
             // selected — put the cursor at the start instead.
             editor.commands.focus('start');

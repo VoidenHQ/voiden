@@ -11,6 +11,8 @@ export interface Tab {
   type: TabType|string;
   title: string;
   source: string | null;
+  // For an unsaved tab: the file whose folder .env values its variables use (a replayed request)
+  variablesFrom?: string;
   directory?: string | null;
   // Meta information for extension tabs
   meta?: Meta;

@@ -96,6 +96,9 @@ export interface HistoryEntry {
   /** Environment the request ran in; absent on older entries */
   env?: HistoryEnvironment;
 
+  /** For an unsaved replay: the file whose folder .env values it ran with */
+  variablesFrom?: string;
+
   /** Version of the file the request came from; absent outside git or on older entries */
   git?: HistoryGitInfo;
 
