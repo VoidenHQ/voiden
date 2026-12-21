@@ -1,6 +1,37 @@
 {
   "releases": [
     {
+      "version": "2.5.1",
+      "date": "December 2026",
+      "whatsnew": [
+        {
+          "icon": "🍪",
+          "title": "Cookie Jar",
+          "description": "Log in once and stay logged in: cookies from responses are saved per project and sent automatically on later requests, in the app and from scripts."
+        },
+        {
+          "icon": "📊",
+          "title": "Data Blocks",
+          "description": "Run a request once for every row of a CSV, JSON or YAML file and see every result together. The same file runs in the CLI, where scripts can read the current row too."
+        },
+        {
+          "icon": "🔒",
+          "title": "History Without Secrets",
+          "description": "History now saves variable names instead of their values, so tokens and passwords stay out of saved entries and exports. Replay runs in the environment the request was first sent in."
+        },
+        {
+          "icon": "🤖",
+          "title": "Better MCP and Agent Tools",
+          "description": "Connect to servers on the latest MCP spec, sign in to services like Google Workspace, and see how ready each of your tools is for an AI agent, with a tip on what to fix next."
+        },
+        {
+          "icon": "⌨️",
+          "title": "Vim Mode, Security and Fixes",
+          "description": "Turn on Vim keybindings in Settings. Plus verified Linux updates, a prompt before uploading files from outside the project, and fixes for assertions, Run All and gRPC."
+        }
+      ]
+    },
+    {
       "version": "2.5.1-beta.1",
       "date": "December 2026",
       "whatsnew": [
