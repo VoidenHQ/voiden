@@ -4,7 +4,7 @@
  * are given. Wraps the MCP SDK's own ProxyOAuthServerProvider, which is
  * genuinely provider-agnostic: it just forwards register/authorize/token
  * calls to whatever URLs it's given (confirmed by reading its source,
- * node_modules/@modelcontextprotocol/sdk/dist/esm/server/auth/providers/proxyProvider.js)
+ * node_modules/@modelcontextprotocol/server-legacy/dist/auth)
  * — no Google/GitHub/Okta-specific code needed here.
  *
  * Requires the upstream IdP to support RFC 7591 Dynamic Client Registration
@@ -27,11 +27,13 @@
  *     itself), and verify against that local record.
  */
 
-import { ProxyOAuthServerProvider } from '@modelcontextprotocol/sdk/server/auth/providers/proxyProvider.js'
-import type { OAuthRegisteredClientsStore } from '@modelcontextprotocol/sdk/server/auth/clients.js'
-import type { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js'
-import { InvalidTokenError } from '@modelcontextprotocol/sdk/server/auth/errors.js'
-import type { OAuthClientInformationFull, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js'
+import type { OAuthClientInformationFull, OAuthTokens } from '@modelcontextprotocol/server'
+import {
+  InvalidTokenError,
+  ProxyOAuthServerProvider,
+  type AuthInfo,
+  type OAuthRegisteredClientsStore,
+} from '@modelcontextprotocol/server-legacy/auth'
 import { getStoredClient, putStoredClient, getToken, deleteToken, putToken } from './oauthStore.js'
 
 // Only used when the upstream's token response omits expires_in — some

@@ -21,14 +21,17 @@ import { createServer as createHttpServer, type Server as HttpServer, type Incom
 import { spawn, type ChildProcess } from 'node:child_process'
 import type { Command } from 'commander'
 import express from 'express'
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import { mcpAuthRouter, getOAuthProtectedResourceMetadataUrl } from '@modelcontextprotocol/sdk/server/auth/router.js'
-import { requireBearerAuth } from '@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js'
-import type { OAuthTokenVerifier, OAuthServerProvider } from '@modelcontextprotocol/sdk/server/auth/provider.js'
-import type { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js'
-import { InvalidTokenError } from '@modelcontextprotocol/sdk/server/auth/errors.js'
+// The SDK's own OAuth server helpers. Deprecated upstream (it recommends a
+// dedicated OAuth server) and frozen, but the only drop-in for --oauth/--sso.
+import {
+  InvalidTokenError,
+  getOAuthProtectedResourceMetadataUrl,
+  mcpAuthRouter,
+  requireBearerAuth,
+  type AuthInfo,
+  type OAuthServerProvider,
+  type OAuthTokenVerifier,
+} from '@modelcontextprotocol/server-legacy/auth'
 import { timingSafeEqual, createHash } from 'node:crypto'
 import { VoidenOAuthProvider } from './oauthProvider.js'
 import { VoidenSsoOAuthProvider, type SsoEndpoints } from './oauthSsoProvider.js'
@@ -39,7 +42,9 @@ import {
   planServedTools,
   registerToolsFromDecisions,
   getCommitSha,
-  createMcpSessionStore,
+  createMcpHttpServing,
+  serveMcpStdio,
+  type McpServerDefinition,
   type ServeDecision,
   type VerifyEntryCache,
 } from '@voiden/runner'
@@ -490,17 +495,20 @@ export async function runPublish(projectRoot: string, rawOpts: PublishOpts): Pro
     console.error("  ⚠  Running inside a CI job with no --tunnel — this port won't be reachable from outside this job. Pass --tunnel for a public URL for this job's lifetime, or deploy to a persistent host for an always-on server.")
   }
 
-  // stdio: one client per process, so one map is that client's session.
-  // --http: every client gets its own (see createMcpSessionStore) — one
-  // shared map leaked one client's captured {{process.*}} values into
-  // every other client's calls.
-  const runtimeVars: Record<string, any> = {}
-  const httpSessions = createMcpSessionStore<Record<string, any>>(() => ({}))
   const commitSha = getCommitSha(projectRoot)
+  // Reads the current `decisions` each time it runs. Over HTTP that is every
+  // request, so a scheduler tick updating them needs no hot-swap machinery.
+  const definition: McpServerDefinition = {
+    name: 'voiden-mcp',
+    version: '0.1.0',
+    register: (server, { runtimeVars }) =>
+      registerToolsFromDecisions(server, decisions, baseEnv, runtimeVars, activePlugins, commitSha, projectRoot, mode),
+  }
+  const httpServing = isHttp ? createMcpHttpServing(definition) : undefined
 
   let httpServer: HttpServer | undefined
   let tunnelProcess: ChildProcess | undefined
-  let stdioServer: McpServer | undefined
+  let stdioServer: ReturnType<typeof serveMcpStdio> | undefined
   let schedulerHandle: NodeJS.Timeout | undefined
   let shuttingDown = false
 
@@ -509,7 +517,7 @@ export async function runPublish(projectRoot: string, rawOpts: PublishOpts): Pro
     shuttingDown = true
     console.error('  Shutting down…')
     if (schedulerHandle) clearInterval(schedulerHandle)
-    httpSessions.close()
+    httpServing?.close()
     if (tunnelProcess && !tunnelProcess.killed) tunnelProcess.kill()
     if (stdioServer) await stdioServer.close().catch(() => {})
     if (httpServer) {
@@ -527,37 +535,8 @@ export async function runPublish(projectRoot: string, rawOpts: PublishOpts): Pro
     void shutdown(1)
   })
 
-  // Shared by both the plain (--oauth off) and OAuth-gated HTTP paths below —
-  // identical to the pre-OAuth handler, just factored out so it isn't
-  // duplicated. Typed against the base node:http request/response so it's
-  // equally valid as a raw http.createServer callback or an Express handler
-  // (Express's Request/Response are subclasses of these).
-  const handleMcpRequest = async (req: IncomingMessage, res: ServerResponse) => {
-    try {
-      // Fresh McpServer + transport per request — reusing one transport
-      // across requests returns 500s (matches the SDK's own stateless
-      // example). Cheap: registration reads the current `decisions`
-      // closure value, so a scheduler tick updating it takes effect on
-      // the very next request with no hot-swap machinery needed.
-      const sessionVars = httpSessions.forRequest(req, res)
-      const requestServer = new McpServer({ name: 'voiden-mcp', version: '0.1.0' })
-      registerToolsFromDecisions(requestServer, decisions, baseEnv, sessionVars, activePlugins, commitSha, projectRoot, mode)
-      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined })
-      await requestServer.connect(transport)
-      res.on('close', () => {
-        transport.close()
-        requestServer.close()
-      })
-      await transport.handleRequest(req, res)
-    } catch (err: any) {
-      console.error(`  ✗  Error handling MCP request: ${err?.message ?? String(err)}`)
-      if (!res.headersSent) {
-        res.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({
-          jsonrpc: '2.0', error: { code: -32603, message: 'Internal server error' }, id: null,
-        }))
-      }
-    }
-  }
+  // Shared by both the plain (--oauth off) and OAuth-gated HTTP paths below.
+  const handleMcpRequest = (req: IncomingMessage, res: ServerResponse) => httpServing!.handle(req, res)
 
   const healthPayload = () => {
     const served = decisions.filter((d) => d.served).length
@@ -804,9 +783,7 @@ export async function runPublish(projectRoot: string, rawOpts: PublishOpts): Pro
       console.error('  ✗  --tunnel only applies to --http — stdio has no port to tunnel.')
       process.exit(2)
     }
-    stdioServer = new McpServer({ name: 'voiden-mcp', version: '0.1.0' })
-    registerToolsFromDecisions(stdioServer, decisions, baseEnv, runtimeVars, activePlugins, commitSha, projectRoot, mode)
-    await stdioServer.connect(new StdioServerTransport())
+    stdioServer = serveMcpStdio(definition)
     logExcludedTools(decisions)
     if (printConfig) {
       printMcpServerConfig(serverConfigName, buildStdioConfigEntry(projectRoot, { dynamicTools: mode === 'dynamic', env: rawOpts.env, profile: rawOpts.profile, environment: rawOpts.environment }))

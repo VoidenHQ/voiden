@@ -9,7 +9,7 @@
  * dependencies from its own node_modules at runtime). Only the two
  * workspace-symlinked packages this file imports (@voiden/runner,
  * indirectly @voiden/executors) get bundled into the output; everything
- * else (commander, @modelcontextprotocol/sdk, and @voiden/runner's own
+ * else (commander, @modelcontextprotocol/server, and @voiden/runner's own
  * dependencies) stays external, resolved from the packaged app's own
  * node_modules the same way main.js's dependencies already are — see
  * vite.base.config.ts's `workspacePackages`/`external`.
@@ -53,8 +53,6 @@
 
 import { resolve, join } from 'node:path'
 import { program } from 'commander'
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import {
   installMcpIntegration,
   uninstallMcpIntegration,
@@ -66,6 +64,7 @@ import {
   registerFixedTools,
   registerPluginManagementTools,
   autoInstallMissingRunners,
+  serveMcpStdio,
   setBundledRunnersDirs,
   runVoidFile,
   resolveFiles,
@@ -80,7 +79,6 @@ import {
   printIterationHeader,
   type IterationRow,
   type RunEntry,
-  type SelectedEnv,
 } from '@voiden/runner'
 
 // Where the packaged app keeps its plugin runners (forge.config.ts stages
@@ -269,16 +267,18 @@ program
 
     const projectRoot = resolve(path ?? process.env.VOIDEN_PROJECT_ROOT ?? '.')
     const activePlugins = await loadEnabledPlugins()
-    const runtimeVars: Record<string, any> = {}
-    const selectedEnv: SelectedEnv = { vars: {} }
-    const server = new McpServer({ name: 'voiden', version: '0.1.0' })
-    registerFixedTools(server, projectRoot, runtimeVars, activePlugins, selectedEnv)
-    // Runners ship in the app's resources/bundled-runners (see forge.config.ts),
-    // so core plugins work out of the box. Anything still missing (a plugin
-    // that isn't bundled) is downloaded in the background below, and the
-    // agent can also install/update plugins itself via these tools.
-    registerPluginManagementTools(server, activePlugins)
-    await server.connect(new StdioServerTransport())
+    serveMcpStdio({
+      name: 'voiden',
+      version: '0.1.0',
+      register: (server, { runtimeVars, selectedEnv }) => {
+        registerFixedTools(server, projectRoot, runtimeVars, activePlugins, selectedEnv)
+        // Runners ship in the app's resources/bundled-runners (see forge.config.ts),
+        // so core plugins work out of the box. Anything still missing (a plugin
+        // that isn't bundled) is downloaded in the background below, and the
+        // agent can also install/update plugins itself via these tools.
+        registerPluginManagementTools(server, activePlugins)
+      },
+    })
     void autoInstallMissingRunners(activePlugins)
   })
 

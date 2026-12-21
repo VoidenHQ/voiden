@@ -11,7 +11,7 @@ import { getBuildConfig, getBuildDefine, external, pluginHotRestart } from './vi
 // `ELECTRON_RUN_AS_NODE=1 <electron binary> <path> <args>`.
 //
 // Mirrors vite.main.config.ts exactly: real npm dependencies (commander,
-// @modelcontextprotocol/sdk, and everything @voiden/runner itself pulls in
+// @modelcontextprotocol/server, and everything @voiden/runner itself pulls in
 // — chalk, nodemailer, yaml, zod, @grpc/proto-loader) stay external,
 // resolved from the packaged app's own node_modules at runtime, same as
 // main.js already does for its own dependencies. Only @voiden/runner and

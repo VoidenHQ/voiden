@@ -27,7 +27,7 @@
  *      own extractTools() already returns [] with no providers.
  */
 
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import type { McpToolRegistrar } from './mcpServer.js'
 import type { ToolDef } from './toolRegistry.js'
 
 export type ToolState = 'verified' | 'unverified' | 'failing'
@@ -128,7 +128,7 @@ export interface McpToolCapabilityProvider {
   verifyTools(tools: ToolDef[], opts: VerifyToolsOptions & { activePlugins: string[]; entryCache?: VerifyEntryCache; now?: number }): Promise<ToolStatus[]>
   planServedTools(projectRoot: string, env: Record<string, string>, activePlugins: string[], opts?: PlanServedToolsOptions): Promise<ServeDecision[]>
   registerServedTools(
-    server: McpServer,
+    server: McpToolRegistrar,
     decisions: ServeDecision[],
     baseEnv: Record<string, string>,
     runtimeVars: Record<string, any>,
@@ -186,7 +186,7 @@ export async function planServedTools(projectRoot: string, env: Record<string, s
 }
 
 export function registerToolsFromDecisions(
-  server: McpServer,
+  server: McpToolRegistrar,
   decisions: ServeDecision[],
   baseEnv: Record<string, string>,
   runtimeVars: Record<string, any>,
@@ -201,7 +201,7 @@ export function registerToolsFromDecisions(
 /** Computes decisions once, then registers them. Used by the stdio path,
  *  where one McpServer instance lives for the whole process. */
 export async function registerDynamicTools(
-  server: McpServer,
+  server: McpToolRegistrar,
   projectRoot: string,
   baseEnv: Record<string, string>,
   runtimeVars: Record<string, any>,
