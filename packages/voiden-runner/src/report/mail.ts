@@ -1,6 +1,7 @@
 import { createTransport } from 'nodemailer'
 import type { RunResult, RunEntry, CliReportEntry } from '../types.js'
 import { fmtValue } from './format.js'
+import { maskSecrets } from './maskSecrets.js'
 
 export interface MailReportOptions {
   to: string
@@ -179,6 +180,7 @@ export function buildHtml(
   /** `standalone`: the HTML is a file on its own, not an email body, so the attachment footer is omitted. */
   options: { standalone?: boolean } = {},
 ): string {
+  results = maskSecrets(results)
   const passed = results.filter(r => r.result.success).length
   const failed = results.length - passed
   const durStr = totalMs > 0 ? ` &middot; ${fmtMs(totalMs)} total` : ''

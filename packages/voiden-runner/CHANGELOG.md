@@ -18,6 +18,14 @@ its version matches the Voiden desktop app it ships with.
   values are shortened to 200 characters with `... (truncated)`, as the JUnit report already did,
   and long values and assertion messages wrap inside the card, including on a narrow screen.
   Short values look the same as before, and the JUnit, CSV, JSON and console output are unchanged.
+### Security
+- Tokens, API keys, cookies and passwords are masked as `****` in terminal output, in CSV, HTML,
+  JUnit and email reports, and in responses the MCP `write_result` tool saves into `.void` files.
+  Secrets are detected by name; `run --mask <name>` adds a header, param or field name of your own.
+
+### Changed
+- **Breaking:** `--json` and `--output-json` output is masked too. If a script reads a token or other
+  credential from this output, add `--show-secrets` to get the real values.
 
 ## v2.5.1-beta.1 - 2026-12-15
 

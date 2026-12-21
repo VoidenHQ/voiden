@@ -60,6 +60,7 @@ export { setBundledRunnersDirs } from './plugins/bundledRunners.js'
 // detail and per-request formatting `voiden-runner run` itself uses,
 // exported so other CLIs (the bundled `voiden run` in apps/electron) can
 // render identical output instead of reimplementing it.
+export { maskSecrets } from './report/maskSecrets.js'
 export { printRequestResult, printRunSummary, printIterationHeader } from './cliPrint.js'
 
 // .void parsing, AI-agent integration (MCP registration + the standalone

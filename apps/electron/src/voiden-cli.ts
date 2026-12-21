@@ -74,6 +74,7 @@ import {
   loadIterationData,
   planRunSteps,
   summarizeIterations,
+  maskSecrets,
   printRequestResult,
   printRunSummary,
   printIterationHeader,
@@ -234,7 +235,8 @@ program
 
     const failed = summary.filter((s) => !s.success).length
     if (opts.json) {
-      console.log(JSON.stringify(summary, null, 2))
+      const masked = maskSecrets(allResults)
+      console.log(JSON.stringify(summary.map((s, i) => ({ ...s, error: masked[i].result.error })), null, 2))
     } else {
       allResults.forEach(({ file, iteration, iterationTotal, iterationName, result }, i) => {
         const previous = allResults[i - 1]

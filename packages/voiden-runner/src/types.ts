@@ -29,6 +29,8 @@ export interface RunResult extends _RunResult {
   reportEntries?: CliReportEntry[]
   /** Sent request headers (key → value map) */
   requestHeaders?: Record<string, string>
+  /** Header or query names that carry a secret for this request, on top of the well-known ones. Masked in output. */
+  secretNames?: string[]
   /** Serialised request body that was sent */
   requestBody?: string
   /** Response headers (key → value map) */
