@@ -448,6 +448,24 @@ A `.yaml` or `.yml` file holds the same list as JSON, with the same rules:
     userId: 2
 ```
 
+### Reading the row in scripts
+
+Pre-request and post-response scripts can read the current row through
+`voiden.iteration` (needs the `voiden-scripting` plugin 1.3.0 or later):
+
+```js
+const { index, total, name, data } = voiden.iteration; // 1-based index
+voiden.request.url += `?user=${data.username}`;
+voiden.log(`row ${index}/${total}`);
+```
+
+Python gets `voiden.iteration.index / .total / .name / .data` and shell gets
+`voiden.iteration.index`, `.total`, `.name` and `voiden.iteration.get <column>`
+(also `VOIDEN_ITERATION_INDEX`, `_TOTAL` and `_NAME`). Values are strings, and
+`name` is missing when the row has none. Without a data run `voiden.iteration`
+is `undefined` (`None` in Python), so shared scripts keep working. It is
+read-only, and requests sent with `voiden.sendRequest()` don't get the row.
+
 ### How it runs
 
 - Row values are only read as `{{data.<column>}}`. They never change the

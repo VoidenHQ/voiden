@@ -223,7 +223,15 @@ program
     outer: for (const { file, row, iteration, iterationTotal, error } of steps) {
       const results = error
         ? [{ label: undefined, result: { protocol: 'unknown', url: '', success: false, durationMs: 0, error } }]
-        : (await runVoidFile(file, { env, data: row?.values, runtimeVars, activePlugins, projectRoot: process.cwd() })).results
+        : (await runVoidFile(file, {
+            env,
+            data: row?.values,
+            // Scripts read the row as voiden.iteration.
+            iteration: row && iteration && iterationTotal ? { index: iteration, total: iterationTotal, name: row.name } : undefined,
+            runtimeVars,
+            activePlugins,
+            projectRoot: process.cwd(),
+          })).results
       for (const { label, result } of results) {
         summary.push({ file, iteration, label, success: result.success, error: result.error })
         allResults.push({ file, iteration, iterationTotal, iterationName: row?.name, result })

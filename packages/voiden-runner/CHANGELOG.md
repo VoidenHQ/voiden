@@ -6,6 +6,10 @@ its version matches the Voiden desktop app it ships with.
 ## Unreleased
 
 ### Added
+- Pre-request and post-response scripts can read the current data row as `voiden.iteration`
+  (`index`, `total`, `name`, `data`) in JavaScript, Python and shell during `--data` runs and files
+  with a `data` block. It is empty outside a data run. Needs the `voiden-scripting` plugin with
+  `voiden.iteration` support.
 - In a data-driven run (`--data`, or a file with its own `data` block), the JUnit report names each
   test after the row's `name` (or `__name__`) column, for example `GET https://api.test/users (alice)`,
   instead of `(iteration 6)`. Rows without a name keep `(iteration n)`. When several rows share a name
