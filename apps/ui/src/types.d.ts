@@ -490,7 +490,11 @@ declare global {
           comment: string,
           variables: [{ key: string; value: Record<string, string> }],
         ) => Promise<void>;
-        replaceVariables: (text: string, requestFilePath?: string) => Promise<string>;
+        replaceVariables: (
+          text: string,
+          requestFilePath?: string,
+          environment?: { name: string; profile: string },
+        ) => Promise<string>;
         forRequest: (requestFilePath: string) => Promise<Record<string, string>>;
         getKeys: (requestFilePath?: string) => Promise<string[]>;
         getYamlTrees: (profile?: string) => Promise<{

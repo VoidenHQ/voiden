@@ -79,9 +79,25 @@ export interface HistoryGitInfo {
   oldVersion?: boolean;
 }
 
+/** The environment that was active when a request ran. Names only, never values. */
+export interface HistoryEnvironment {
+  /** Environment name or path, as the app stores it (e.g. "staging" or "staging.eu") */
+  name: string;
+  /** Profile the environment belongs to ("default" when none is selected) */
+  profile: string;
+  /** Display name, when the environment has one */
+  label?: string;
+}
+
 export interface HistoryEntry {
   id: string;
   timestamp: number;
+
+  /** Environment the request ran in; absent on older entries */
+  env?: HistoryEnvironment;
+
+  /** For an unsaved replay: the file whose folder .env values it ran with */
+  variablesFrom?: string;
 
   /** Version of the file the request came from; absent outside git or on older entries */
   git?: HistoryGitInfo;

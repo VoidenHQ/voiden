@@ -238,10 +238,11 @@ export const envApi = {
    * Securely replace {{VARIABLE}} patterns in text.
    * Variables are replaced in Electron main process - UI never sees actual values.
    * @param text - Text containing {{VARIABLE}} patterns
+   * @param environment - Use this environment instead of the active one
    * @returns Text with variables replaced
    */
-  replaceVariables: (text: string, requestFilePath?: string) =>
-    ipcRenderer.invoke("env:replaceVariables", text, requestFilePath),
+  replaceVariables: (text: string, requestFilePath?: string, environment?: { name: string; profile: string }) =>
+    ipcRenderer.invoke("env:replaceVariables", text, requestFilePath, environment),
   forRequest: (requestFilePath: string) =>
     ipcRenderer.invoke("env:forRequest", requestFilePath) as Promise<Record<string, string>>,
   /**

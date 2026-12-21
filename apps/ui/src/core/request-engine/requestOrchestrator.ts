@@ -79,6 +79,11 @@ export interface RequestExecuteOptions {
   /** Absolute path of the .void file being executed — used to resolve inherited configs */
   filePath?: string;
   /**
+   * For an unsaved tab: the file whose folder .env values to use. Unlike filePath it does not
+   * bring in that file's inherited blocks; a replayed request already contains them.
+   */
+  variablesFrom?: string;
+  /**
    * The data row to resolve `{{data.<column>}}` with. Leave it out to use the
    * file's data block preview row (a single Send); pass null to run without
    * one. Run All passes each row in turn.
@@ -168,12 +173,13 @@ class RequestOrchestratorImpl implements RequestOrchestrator {
    */
   async buildRequest(editor: Editor, environment?: Record<string, string>, options?: RequestExecuteOptions & Pick<PrepareOptions, 'keepEnvVariables'>): Promise<BuiltRequest> {
     this.currentRequestOptions = options || {};
+    const variablesFile = options?.filePath ?? options?.variablesFrom;
     if (options?.keepEnvVariables) {
       environment = undefined;
-    } else if (options?.filePath && window.electron?.env?.forRequest) {
+    } else if (variablesFile && window.electron?.env?.forRequest) {
       // Resolve only the executing file's ancestor .env files, including when no
       // workspace environment has been selected.
-      environment = await window.electron.env.forRequest(options.filePath);
+      environment = await window.electron.env.forRequest(variablesFile);
     }
 
     // Step 1: Build request through plugin chain
@@ -390,7 +396,7 @@ class RequestOrchestratorImpl implements RequestOrchestrator {
     } catch (error) {
       requestLogger.warn("Could not read capture rows:", error);
     }
-    const prepared = await prepareSecureRequestState(request, handlerEditor, options?.filePath, {
+    const prepared = await prepareSecureRequestState(request, handlerEditor, options?.filePath ?? options?.variablesFrom, {
       keepProcessVariables: options?.keepProcessVariables,
     });
     return { ...prepared, captures };
@@ -409,7 +415,7 @@ class RequestOrchestratorImpl implements RequestOrchestrator {
     // Step 2: Send request through core pipeline
     // Pass handlerEditor (section-scoped) so pipeline hooks get scoped getJSON()
     import('@/plugins').then(({ emitPluginEvent }) => emitPluginEvent('request:sent', { request })).catch(() => {});
-    const response = await sendRequestHybrid(request, handlerEditor, signal, window.electron, options?.filePath);
+    const response = await sendRequestHybrid(request, handlerEditor, signal, window.electron, options?.filePath ?? options?.variablesFrom);
 
     if (!response) {
       throw new Error("No response received from request pipeline");
