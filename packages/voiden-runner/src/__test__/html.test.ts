@@ -123,4 +123,103 @@ describe('exportToHtml', () => {
     expect(html).toContain('<!DOCTYPE html>')
     expect(html).toMatch(/Total<\/div>\s*<div[^>]*>0<\/div>/)
   })
+  // --- Section labels on the result card ---
+
+  it('shows each request\'s section label, so cards with the same URL can be told apart', () => {
+    const html = buildHtml([
+      { file: 'a.void', label: 'Login', result: passing },
+      { file: 'a.void', label: 'Again', result: { ...passing, success: false, status: 500 } },
+    ], 0)
+    // Each card's first line is the file name followed by its own label.
+    expect(html).toMatch(/>a\.void<span[^>]*> &middot; Login<\/span><\/div>/)
+    expect(html).toMatch(/>a\.void<span[^>]*> &middot; Again<\/span><\/div>/)
+  })
+
+  it('escapes < & " in a label', () => {
+    const html = buildHtml([{ file: 'a.void', label: `<b>Log</b> & "in"`, result: passing }], 0)
+    expect(html).toContain('&lt;b&gt;Log&lt;/b&gt; &amp; &quot;in&quot;')
+    expect(html).not.toContain('<b>Log</b>')
+  })
+
+  it('shows the label in the exported file as well as the email body', () => {
+    const out = exportToHtml([{ file: 'a.void', label: 'Login', result: passing }], 0, join(dir, 'label.html'))
+    expect(readFileSync(out, 'utf-8')).toContain('Login')
+  })
+
+  it('adds nothing to a card without a label (a saved session from an older run)', () => {
+    const withoutLabel = buildHtml([{ file: 'a.void', result: passing }], 0)
+    expect(withoutLabel).not.toContain('undefined')
+    expect(withoutLabel).toContain('a.void')
+    // Same card as before the label existed: no separator dot between the file name and the URL line.
+    expect(withoutLabel).toContain('margin-bottom:4px">a.void</div>')
+  })
+  // --- Long assertion values ---
+
+  const failedAssertion = (actual: unknown, expected: unknown, message = 'value check', operator = 'equals'): RunResult => ({
+    ...failing,
+    reportEntries: [{ type: 'assertion', message, passed: false, actual, expected, operator }],
+  })
+  const cardFor = (result: RunResult): string => buildHtml([{ file: 'a.void', result }], 0)
+
+  it('cuts a very long actual value to 200 characters and says so', () => {
+    const html = cardFor(failedAssertion('A'.repeat(5000), 'zzz'))
+    // JSON.stringify adds the quotes: the cut keeps the opening quote and 199 characters.
+    expect(html).toContain(`got &quot;${'A'.repeat(199)}... (truncated), expected equals &quot;zzz&quot;`)
+    expect(html).not.toContain('A'.repeat(200))
+  })
+
+  it('cuts a very long expected value the same way', () => {
+    const html = cardFor(failedAssertion('short', 'Z'.repeat(5000)))
+    expect(html).toContain(`expected equals &quot;${'Z'.repeat(199)}... (truncated)`)
+    expect(html).not.toContain('Z'.repeat(200))
+  })
+
+  it('leaves a short value exactly as it was, with no "(truncated)"', () => {
+    const html = cardFor(failedAssertion(500, 200, 'status is 200', '=='))
+    expect(html).toContain('(got 500, expected == 200)')
+    expect(html).not.toContain('(truncated)')
+  })
+
+  it('leaves a value of exactly 200 characters whole', () => {
+    const value = 'B'.repeat(198) // 198 characters plus the two quotes
+    const html = cardFor(failedAssertion(value, 'x'))
+    expect(html).toContain(`got &quot;${value}&quot;`)
+    expect(html).not.toContain('(truncated)')
+  })
+
+  it('still escapes <script> and & in a long value', () => {
+    const html = cardFor(failedAssertion(`<script>alert(1)</script>&${'x'.repeat(5000)}`, 'y'))
+    expect(html).not.toContain('<script>')
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;&amp;')
+    expect(html).toContain('... (truncated)')
+  })
+
+  it('cuts before escaping, so an escaped character is never split', () => {
+    // The 200th character is the "&", which becomes "&amp;" after escaping.
+    const html = cardFor(failedAssertion(`${'A'.repeat(198)}&${'B'.repeat(100)}`, 'y'))
+    expect(html).toContain(`${'A'.repeat(198)}&amp;... (truncated)`)
+    expect(html).not.toMatch(/&[a-z]*\.\.\. \(truncated\)/)
+  })
+
+  it('does not leave half of an emoji at the cut', () => {
+    // The emoji straddles the 200-character limit (it is two UTF-16 units).
+    const html = cardFor(failedAssertion(`${'A'.repeat(198)}\u{1F600}${'B'.repeat(100)}`, 'y'))
+    expect(html).not.toMatch(/[\uD800-\uDBFF]\.\.\. \(truncated\)/)
+    expect(html).toContain(`${'A'.repeat(198)}... (truncated)`)
+  })
+
+  it('lets long values and long assertion messages wrap inside the card', () => {
+    const html = cardFor(failedAssertion('A'.repeat(5000), 'zzz', 'M'.repeat(3000)))
+    expect(html).toMatch(/<div style="[^"]*overflow-wrap:anywhere;word-break:break-word[^"]*"><span style="color:#ee8da0">&#x2717;/)
+  })
+
+  it('wraps passing assertions as well', () => {
+    const html = cardFor({ ...passing, reportEntries: [{ type: 'assertion', message: 'M'.repeat(3000), passed: true }] })
+    expect(html).toMatch(/overflow-wrap:anywhere;word-break:break-word[^"]*"><span style="color:#7fd0b2">&#x2713;/)
+  })
+
+  it('leaves the response body\'s own 2000-character limit alone', () => {
+    const html = cardFor({ ...failing, body: 'R'.repeat(5000) })
+    expect(html).toContain('R'.repeat(2000) + '\n… (truncated)')
+  })
 })

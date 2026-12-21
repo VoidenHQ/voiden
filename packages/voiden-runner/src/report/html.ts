@@ -1,6 +1,6 @@
 import { writeFileSync, mkdirSync } from 'fs'
 import { dirname } from 'path'
-import type { RunResult } from '../types.js'
+import type { RunEntry } from '../types.js'
 import { buildHtml } from './mail.js'
 import { resolveReportPath } from './outputPath.js'
 
@@ -15,7 +15,7 @@ import { resolveReportPath } from './outputPath.js'
  * @returns The absolute path that was written.
  */
 export function exportToHtml(
-  results: Array<{ file: string; result: RunResult }>,
+  results: RunEntry[],
   totalMs: number,
   outputPath: string,
 ): string {

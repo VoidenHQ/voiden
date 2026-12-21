@@ -46,6 +46,8 @@ export interface RunResult extends _RunResult {
 /** One request's result in a run, with the .void file it came from. */
 export interface RunEntry {
   file: string
+  /** The label of the request-separator section the request ran in. Absent for a file with no labelled sections, and for results saved before labels were recorded. */
+  label?: string
   /** 1-based row of the `--data` file the request ran with. Absent when the run had no data file. */
   iteration?: number
   /** How many rows the iteration's data has. Only used for printing. */

@@ -5,6 +5,19 @@ its version matches the Voiden desktop app it ships with.
 
 ## Unreleased
 
+### Fixed
+- Reports now show which request is which when a file has several requests with the same method
+  and URL. The JUnit test name starts with the section's label (`Login - GET https://api.test/ok`),
+  and the HTML and email cards show the label after the file name. Before, such requests had the
+  same name, so GitLab kept only the first and could hide a failing second one. If names still
+  repeat in a file (no labels, or the same label twice), the later ones get ` #2`, ` #3`. Names that
+  are already unique, and the JSON and CSV output, are unchanged. Saved sessions without labels
+  still produce reports ([#660](https://github.com/VoidenHQ/voiden/issues/660)).
+- The HTML report (and the email report, which uses the same cards) no longer runs a failed
+  assertion's `(got ..., expected ...)` text off the edge of the card, where it was cut off. Long
+  values are shortened to 200 characters with `... (truncated)`, as the JUnit report already did,
+  and long values and assertion messages wrap inside the card, including on a narrow screen.
+  Short values look the same as before, and the JUnit, CSV, JSON and console output are unchanged.
 ### Security
 - Tokens, API keys, cookies and passwords are masked as `****` in terminal output, in CSV, HTML,
   JUnit and email reports, and in responses the MCP `write_result` tool saves into `.void` files.

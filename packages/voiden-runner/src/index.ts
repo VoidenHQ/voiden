@@ -590,9 +590,9 @@ program
           cookieJar,
         })
         stopSpinner()
-        for (const { result } of results) {
+        for (const { label, result } of results) {
           if (!result.success) anyFailed = true
-          allResults.push({ file, iteration, iterationTotal: step.iterationTotal, iterationName: row?.name, result })
+          allResults.push({ file, label, iteration, iterationTotal: step.iterationTotal, iterationName: row?.name, result })
         }
       } catch (err: any) {
         stopSpinner()

@@ -2,6 +2,7 @@ import { writeFileSync, mkdirSync } from 'fs'
 import { dirname, isAbsolute, relative, sep } from 'path'
 import type { RunEntry, RunResult } from '../types.js'
 import { resolveReportPath } from './outputPath.js'
+import { fmtValue } from './format.js'
 import { maskSecrets } from './maskSecrets.js'
 
 // --- XML helpers ---
@@ -53,20 +54,6 @@ interface TestCase {
   classname: string
   durationMs: number
   outcome: Outcome
-}
-
-// Assertion values can be large (a whole response body) or sensitive, so they
-// are rendered compactly and capped.
-const MAX_VALUE_CHARS = 200
-
-function fmtValue(v: unknown): string {
-  let s: string
-  try {
-    s = JSON.stringify(v) ?? String(v)
-  } catch {
-    s = String(v)
-  }
-  return s.length > MAX_VALUE_CHARS ? `${s.slice(0, MAX_VALUE_CHARS)}... (truncated)` : s
 }
 
 function collectAssertions(result: RunResult): Assertion[] {
@@ -130,14 +117,43 @@ function displayPath(file: string): string {
   return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel.split(sep).join('/') : file
 }
 
-function toTestCase(file: string, result: RunResult, iteration?: number): TestCase {
+function toTestCase(file: string, result: RunResult, iteration?: number, sectionLabel?: string): TestCase {
   const label = result.method || result.protocol.toUpperCase()
   const suffix = iteration ? ` (iteration ${iteration})` : ''
+  const prefix = sectionLabel ? `${sectionLabel} - ` : ''
   return {
-    name: `${label} ${result.url}`.trim() + suffix,
+    name: prefix + `${label} ${result.url}`.trim() + suffix,
     classname: file,
     durationMs: result.durationMs,
     outcome: classify(result),
+  }
+}
+
+/**
+ * Make every test name in one suite unique. GitLab (and others) keep only the first test with a
+ * given name, so a failing repeat would be hidden. The first request keeps its name; a repeat gets
+ * " #2", " #3", ... and skips any number whose name another request already has.
+ */
+function makeNamesUnique(cases: TestCase[]): void {
+  const taken = new Set(cases.map(c => c.name))
+  const seen = new Set<string>()
+  const repeats = new Map<string, number>()
+  for (const tc of cases) {
+    if (!seen.has(tc.name)) {
+      seen.add(tc.name)
+      continue
+    }
+    const base = tc.name
+    let n = repeats.get(base) ?? 1
+    let candidate: string
+    do {
+      n++
+      candidate = `${base} #${n}`
+    } while (taken.has(candidate))
+    repeats.set(base, n)
+    taken.add(candidate)
+    seen.add(candidate)
+    tc.name = candidate
   }
 }
 
@@ -187,13 +203,15 @@ export function exportToJunit(
   outputPath = resolveReportPath(outputPath, 'xml')
 
   const suites = new Map<string, TestCase[]>()
-  for (const { file: rawFile, result, iteration } of results) {
+  for (const { file: rawFile, label, result, iteration } of results) {
     const file = displayPath(rawFile)
-    const tc = toTestCase(file, result, iteration)
+    const tc = toTestCase(file, result, iteration, label)
     const cases = suites.get(file)
     if (cases) cases.push(tc)
     else suites.set(file, [tc])
   }
+
+  for (const cases of suites.values()) makeNamesUnique(cases)
 
   const all = [...suites.values()].flat()
   const lines: string[] = [
