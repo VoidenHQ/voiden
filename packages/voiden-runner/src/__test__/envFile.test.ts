@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { mkdtempSync, writeFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { loadEnvFile } from '../envFile.js'
+import { loadEnvFile, loadMcpEnvFile, parseEnvVarPair } from '../envFile.js'
 
 describe('loadEnvFile', () => {
   let dir: string
@@ -24,6 +24,16 @@ describe('loadEnvFile', () => {
   it('parses KEY=VALUE .env files, stripping quotes and skipping comments', () => {
     const filePath = write('vars.env', '# comment\nFOO=bar\nTOKEN="secret"\n\nQUOTED=\'q\'\n')
     expect(loadEnvFile(filePath)).toEqual({ FOO: 'bar', TOKEN: 'secret', QUOTED: 'q' })
+  })
+
+  it('keeps quotes that are part of the value, like the app does', () => {
+    const filePath = write('quotes.env', 'ETAG=W/"33a64df5"\nFILTER=Name eq \'Bob\'\nPAIR="wrapped"\nMISMATCHED="abc\'\n')
+    expect(loadEnvFile(filePath)).toEqual({
+      ETAG: 'W/"33a64df5"',
+      FILTER: "Name eq 'Bob'",
+      PAIR: 'wrapped',
+      MISMATCHED: '"abc\'',
+    })
   })
 
   it('still throws on a malformed .env line missing "="', () => {
@@ -140,5 +150,37 @@ describe('loadEnvFile', () => {
       const filePath = write('vars2.env', 'FOO=bar\n')
       expect(loadEnvFile(filePath, 'dev')).toEqual({ FOO: 'bar' })
     })
+  })
+})
+
+describe('parseEnvVarPair (--env-var KEY=VALUE)', () => {
+  it('keeps quotes that are part of the value, like the .env readers', () => {
+    expect(parseEnvVarPair('ETAG=W/"abc"')).toEqual({ key: 'ETAG', value: 'W/"abc"' })
+    expect(parseEnvVarPair("FILTER=Name eq 'Bob'")).toEqual({ key: 'FILTER', value: "Name eq 'Bob'" })
+    expect(parseEnvVarPair('TOKEN="secret"')).toEqual({ key: 'TOKEN', value: 'secret' })
+    expect(parseEnvVarPair('URL=https://api.test/x?a=b')).toEqual({ key: 'URL', value: 'https://api.test/x?a=b' })
+  })
+
+  it('returns null without "=" and an empty key for "=value"', () => {
+    expect(parseEnvVarPair('NOEQUALS')).toBeNull()
+    expect(parseEnvVarPair('=value')).toEqual({ key: '', value: 'value' })
+  })
+})
+
+describe('loadMcpEnvFile (MCP run_request envFile)', () => {
+  let dir: string
+
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'voiden-mcp-env-'))
+  })
+
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('keeps quotes that are part of the value and skips lines it cannot read', () => {
+    const filePath = join(dir, 'mcp.env')
+    writeFileSync(filePath, '# comment\nETAG=W/"abc"\nTOKEN="secret"\nno equals here\n=orphan\nQ=\'q\'\n', 'utf-8')
+    expect(loadMcpEnvFile(filePath)).toEqual({ ETAG: 'W/"abc"', TOKEN: 'secret', Q: 'q' })
   })
 })
