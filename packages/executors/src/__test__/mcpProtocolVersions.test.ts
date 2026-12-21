@@ -168,3 +168,55 @@ describe('failures', () => {
     expect(calls).toBe(1)
   })
 })
+
+describe('names in list results', () => {
+  const listServer = (key: string, items: any[]) => (msg: any, _req: IncomingMessage, res: ServerResponse) => {
+    const complete = (result: any) => reply(res, msg.id, { result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...result } })
+    if (msg.method === 'server/discover') return complete({ supportedVersions: [MODERN], capabilities: { [key]: {} } })
+    return complete({ [key]: items })
+  }
+
+  it('adds sorted tool names, keeping the server order in tools', async () => {
+    const s = await start(listServer('tools', ['b_tool', 'a_tool'].map((name) => ({ name, inputSchema: { type: 'object' } }))))
+    const { result } = await op(s.url, 'list_tools')
+    expect(result.toolNames).toEqual(['a_tool', 'b_tool'])
+    expect(result.tools.map((t: any) => t.name)).toEqual(['b_tool', 'a_tool'])
+  })
+
+  it('adds sorted resource URIs', async () => {
+    const s = await start(listServer('resources', ['file:///b', 'file:///a'].map((uri) => ({ uri, name: uri }))))
+    expect((await op(s.url, 'list_resources')).result.resourceUris).toEqual(['file:///a', 'file:///b'])
+  })
+
+  it('adds sorted prompt names', async () => {
+    const s = await start(listServer('prompts', [{ name: 'b' }, { name: 'a' }]))
+    expect((await op(s.url, 'list_prompts')).result.promptNames).toEqual(['a', 'b'])
+  })
+
+  it('adds tool names from an older server too', async () => {
+    const s = await start(legacy(new Set(), reject400))
+    expect((await op(s.url, 'list_tools')).result.toolNames).toEqual(['echo'])
+  })
+
+  /** An older server that hands out one tool per page; `next` is the cursor it returns for a page. */
+  const paged = (next: (cursor: string | undefined) => string | undefined) => {
+    const base = legacy(new Set(), reject400)
+    return (msg: any, req: IncomingMessage, res: ServerResponse) => {
+      if (msg.method !== 'tools/list') return base(msg, req, res)
+      const cursor = msg.params?.cursor
+      reply(res, msg.id, { result: { tools: [{ name: cursor ?? 'first', inputSchema: { type: 'object' } }], nextCursor: next(cursor) } })
+    }
+  }
+
+  it('reads every page of a list from an older server', async () => {
+    const s = await start(paged((cursor) => (cursor === undefined ? 'second' : cursor === 'second' ? 'third' : undefined)))
+    const { result } = await op(s.url, 'list_tools')
+    expect(result.toolNames).toEqual(['first', 'second', 'third'])
+    expect(result.nextCursor).toBeUndefined()
+  })
+
+  it('stops when an older server keeps returning the same cursor', async () => {
+    const s = await start(paged(() => 'again'))
+    expect((await op(s.url, 'list_tools')).result.toolNames).toEqual(['again', 'first'])
+  })
+})

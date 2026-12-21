@@ -113,6 +113,8 @@ export interface SecureHttpResult {
   statusText: string
   headers: [string, string][]
   body: Buffer | null
+  /** Why the request failed, when there is no real HTTP status to say so (MCP). */
+  error?: string
   protocol: string
   operationType?: string
   requestMeta: {
@@ -437,23 +439,31 @@ export async function executeSecureRequest(
       resourceUri: await resolveDeep(mcp.resourceUri),
       promptName: await resolveDeep(mcp.promptName),
       promptArgs: await resolveDeep(mcp.promptArgs),
+      onApproval: mcp.onApproval,
     })
 
-    const responseBody = result.success
-      ? { operation: mcp.operation, ...result.result }
-      : { operation: mcp.operation, error: result.error, authRequired: result.authRequired, authorizeUrl: result.authorizeUrl }
+    const responseBody = {
+      operation: mcp.operation,
+      ...(result.success
+        ? result.result
+        : { error: result.error, authRequired: result.authRequired, authorizeUrl: result.authorizeUrl }),
+      ...(result.approvals ? { approvals: result.approvals } : {}),
+    }
     const metaHeaders = Object.entries(headers).map(([key, value]) => ({ key, value }))
 
     return {
       kind: 'http',
       ok: result.success,
-      status: result.success ? 200 : 0,
+      // Never 0 on failure: the pipeline reads 0 as a network error and drops
+      // the body, which holds the server's message.
+      status: result.success ? 200 : result.authRequired ? 401 : 502,
       // Short, generic text only — this feeds the response panel's top-bar
       // status chrome, which expects an HTTP-style label ("OK", "Not Found"),
       // not the full (often multi-line, JSON-bearing) MCP error message. The
       // full error is already carried in the JSON body (responseBody.error
       // above), which the mcp-response block renders in full.
-      statusText: result.success ? 'OK' : 'MCP request failed',
+      statusText: result.success ? 'OK' : result.authRequired ? 'Unauthorized' : 'MCP request failed',
+      error: result.success ? undefined : result.error,
       headers: [['content-type', 'application/json']],
       body: Buffer.from(JSON.stringify(responseBody, null, 2)),
       protocol: 'mcp',
