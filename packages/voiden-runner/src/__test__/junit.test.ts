@@ -408,4 +408,33 @@ describe('exportToJunit', () => {
     expect(xml).toContain('name="&lt;Log&gt; &amp; &quot;in&quot; - GET https://api.test/ok"')
     expect(xml).not.toContain('<Log>')
   })
+
+  describe('names that differ only in characters XML cannot hold', () => {
+    it('keeps section labels unique', () => {
+      const xml = render([
+        { file: 'a.void', label: 'L\x01', result: ok() },
+        { file: 'a.void', label: 'L', result: ok() },
+        { file: 'a.void', label: 'L\x00\x1b', result: ok() },
+      ])
+      const n = names(xml)
+      expect(new Set(n).size).toBe(3)
+      expect(n[0]).toBe('L - GET https://api.test/ok')
+    })
+
+    it('keeps URLs unique', () => {
+      const xml = render([
+        { file: 'a.void', result: ok({ url: 'https://api.test/x\x01' }) },
+        { file: 'a.void', result: ok({ url: 'https://api.test/x' }) },
+      ])
+      expect(new Set(names(xml)).size).toBe(2)
+    })
+
+    it('keeps names unique when a lone surrogate is the only difference', () => {
+      const xml = render([
+        { file: 'a.void', label: 'b\ud83d', result: ok() },
+        { file: 'a.void', label: 'b', result: ok() },
+      ])
+      expect(new Set(names(xml)).size).toBe(2)
+    })
+  })
 })

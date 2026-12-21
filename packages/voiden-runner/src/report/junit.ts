@@ -122,7 +122,9 @@ function toTestCase(file: string, result: RunResult, iteration?: number, section
   const suffix = iteration ? ` (iteration ${iteration})` : ''
   const prefix = sectionLabel ? `${sectionLabel} - ` : ''
   return {
-    name: prefix + `${label} ${result.url}`.trim() + suffix,
+    // Characters XML cannot hold are dropped here, not when the file is written, so two names
+    // that differ only in such characters are seen as equal and made unique by makeNamesUnique.
+    name: (prefix + `${label} ${result.url}`.trim() + suffix).replace(INVALID_XML_CHARS, ''),
     classname: file,
     durationMs: result.durationMs,
     outcome: classify(result),
