@@ -66,7 +66,7 @@ async function connect(url: URL, era: 'old' | 'new', authorization?: string) {
   const call = async (name: string, args: Record<string, unknown> = {}) => {
     const result: any = await client.callTool({ name, arguments: args })
     const texts = result.content.map((c: any) => c.text) as string[]
-    return { texts, isError: result.isError === true, stateId: /^stateId: (\S+)/m.exec(texts.at(-1)!)?.[1] }
+    return { texts, isError: result.isError === true, metaStateId: result._meta?.stateId, stateId: /^stateId: (\S+)/m.exec(texts.at(-1)!)?.[1] }
   }
   return { client, transport, call }
 }
@@ -81,6 +81,14 @@ describe('2026-07-28 clients', () => {
     expect(read.texts[0]).toBe('order-1 {}') // the tool itself never sees stateId
     expect(read.stateId).toBe(stateId)
     expect(transport.sessionId).toBeUndefined()
+  })
+
+  it('get the stateId as its own field too, so it can be captured without parsing text', async () => {
+    const { call } = await connect(await start(), 'new')
+    const saved = await call('save', { value: 'order-1' })
+    expect(saved.metaStateId).toBe(saved.stateId)
+    expect((await call('read', { stateId: saved.metaStateId })).metaStateId).toBe(saved.stateId)
+    expect((await call('zod3', { id: 1 })).metaStateId).toBeUndefined()
   })
 
   it('are told about the stateId when they leave it out', async () => {

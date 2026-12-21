@@ -107,13 +107,17 @@ function buildServerWithStateIds(def: McpServerDefinition, store: StateHandleSto
         const result = await collectTools(def, state).get(name)!.handler(args, ctx)
 
         const content = [...(result?.content ?? [])]
+        let meta = result?._meta
         if (saved || hasSavedState(state)) {
           const id = saved ? stateId : store.create(owner, state)
           content.push({ type: 'text' as const, text: `stateId: ${id}\nPass this stateId to later tool calls that need the values or environment saved here.` })
+          // Same id as a plain field, for clients that capture values by path.
+          // Not structuredContent: some clients show that instead of `content`.
+          meta = { ...meta, stateId: id }
         } else if (result?.isError && /runtime variable\(s\)/.test(JSON.stringify(content))) {
           content.push({ type: 'text' as const, text: 'If an earlier tool call already set this value, repeat this call with the stateId it returned.' })
         }
-        return { ...result, content }
+        return { ...result, content, ...(meta && { _meta: meta }) }
       },
     )
   }

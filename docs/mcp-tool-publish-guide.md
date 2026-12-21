@@ -687,7 +687,8 @@ the client speaks:
 - **2026-07-28 and later (stateless):** a call that captures a value returns a `stateId` at the end of
   its result. The agent passes it as the `stateId` argument on later calls. Every tool gets this
   optional argument automatically; a tool that already declares its own `stateId` param keeps that one
-  and can't use carried-over values.
+  and can't use carried-over values. The id is also in the result's `_meta.stateId`, so a Voiden MCP
+  request can capture it in a `runtime-variables` block with `{{$res.body._meta.stateId}}`.
 - **Older versions:** the client's session (`Mcp-Session-Id`) does this on its own.
 
 Either way the values are dropped after an hour idle, never shared between clients, and never loaded
