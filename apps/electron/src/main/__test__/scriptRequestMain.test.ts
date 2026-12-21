@@ -108,6 +108,30 @@ afterEach(async () => {
   );
 });
 
+describe('Electron substitution of saved runtime variables', () => {
+  const resolve = async (stored: unknown, text: string, env?: string) => {
+    const project = await createTempProject();
+    activeProjectPath = project;
+    activeEnvPath = env;
+    await fs.writeFile(path.join(project, '.voiden', '.process.env.json'), JSON.stringify(stored), 'utf8');
+    return replaceVariablesSecure(text, project);
+  };
+
+  it('still finds captured values when a script left a variable at the top level', async () => {
+    const stored = { __global__: { order: 'o1' }, dev: { token: 't1' }, fromScript: 's1' };
+    expect(await resolve(stored, '{{process.order}} {{process.token}} {{process.fromScript}}', 'dev')).toBe('o1 t1 s1');
+  });
+
+  it('prefers the scoped value over a leftover top-level one', async () => {
+    expect(await resolve({ id: 'old', __global__: { id: 'new' } }, '{{process.id}}')).toBe('new');
+    expect(await resolve({ id: 'old', __global__: { id: 'global' }, dev: { id: 'dev' } }, '{{process.id}}', 'dev')).toBe('dev');
+  });
+
+  it('still reads the old flat format', async () => {
+    expect(await resolve({ id: 'flat' }, '{{process.id}}')).toBe('flat');
+  });
+});
+
 describe('Electron env substitution with processVarsOverlay', () => {
   it('merges in-flight processVarsOverlay over persisted .process.env.json alongside env and folder .env', async () => {
     const project = await createTempProject();
