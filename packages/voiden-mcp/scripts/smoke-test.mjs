@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Real smoke test for @voiden/mcp — spawns the built dist/index.js and
- * talks to it as an actual MCP client would (via @modelcontextprotocol/sdk's
+ * talks to it as an actual MCP client would (via the MCP SDK's
  * own Client class), not just a build/typecheck. Five modes:
  *
  *   node scripts/smoke-test.mjs <projectPath>                     # stdio (default)
@@ -45,10 +45,15 @@ import { spawn, spawnSync } from 'node:child_process'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { existsSync } from 'node:fs'
-import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
-import { discoverOAuthServerInfo, registerClient, startAuthorization, exchangeAuthorization } from '@modelcontextprotocol/sdk/client/auth.js'
+import {
+  Client,
+  StreamableHTTPClientTransport,
+  discoverOAuthServerInfo,
+  registerClient,
+  startAuthorization,
+  exchangeAuthorization,
+} from '@modelcontextprotocol/client'
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const pkgRoot = resolve(__dirname, '..')
@@ -103,6 +108,18 @@ process.on('SIGINT', () => {
   killTrackedChildren('SIGTERM')
   process.exit(130)
 })
+
+// Older clients open with the initialize handshake, 2026-07-28 ones don't.
+// The server has to serve both.
+async function checkBothProtocols(createTransport) {
+  for (const mode of ['legacy', { pin: '2026-07-28' }]) {
+    const client = new Client({ name: 'smoke-test-client', version: '1.0.0' }, { versionNegotiation: { mode } })
+    await client.connect(createTransport())
+    log(`Connected, protocol ${client.getNegotiatedProtocolVersion()}.`)
+    await runToolChecks(client)
+    await client.close()
+  }
+}
 
 // @voiden/mcp serves whatever /tool blocks it finds under `projectPath` — it
 // has no fixed tool set of its own (that's voiden-runner's separate agent
@@ -184,6 +201,7 @@ async function runOAuthChecks(port) {
     metadata: authorizationServerMetadata,
     clientInformation,
     authorizationCode: code,
+    iss: redirectTarget.searchParams.get('iss') ?? undefined,
     codeVerifier,
     redirectUri: redirectUrl,
   })
@@ -369,12 +387,7 @@ async function main() {
 
   if (!useHttp) {
     log(`Starting stdio server for ${projectPath}...`)
-    const client = new Client({ name: 'smoke-test-client', version: '1.0.0' })
-    const transport = new StdioClientTransport({ command: 'node', args: [distIndex, projectPath] })
-    await client.connect(transport)
-    log('Connected over stdio.')
-    await runToolChecks(client)
-    await client.close()
+    await checkBothProtocols(() => new StdioClientTransport({ command: 'node', args: [distIndex, projectPath] }))
     return
   }
 
@@ -426,11 +439,7 @@ async function main() {
     if (wellKnownRes.status !== 404) fail(`Expected 404 from .well-known/oauth-protected-resource on a no-auth server, got ${wellKnownRes.status} — this server would look like it might require sign-in to an OAuth-aware client.`)
     log('✓ .well-known/oauth-protected-resource correctly 404s on a no-auth server (not an ambiguous error).')
 
-    const client = new Client({ name: 'smoke-test-client', version: '1.0.0' })
-    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`)))
-    log(`Connected to http://127.0.0.1:${port}/mcp`)
-    await runToolChecks(client)
-    await client.close()
+    await checkBothProtocols(() => new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`)))
   }
 }
 

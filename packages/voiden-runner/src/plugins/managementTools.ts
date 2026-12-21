@@ -12,7 +12,7 @@
  * relies on this (plus autoInstallMissingRunners) for anything else.
  */
 
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import type { McpToolRegistrar } from '../mcpServer.js'
 import { z } from 'zod'
 import { getCorePlugins, findPlugin, hasCoreRunner, getCoreRunnerVersion } from './registry.js'
 import { downloadCoreRunner, loadEnabledPlugins, isCorePluginEnabled, installMissingCoreRunners } from './loader.js'
@@ -22,13 +22,6 @@ import { checkForPluginUpdates } from './updateCheck.js'
 
 function textResult(value: unknown) {
   return { content: [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }] }
-}
-
-// Mirrors mcpServing.ts's own registerTool — see that file's comment for why
-// the wrapper (works around a pre-existing TS2589 in the SDK's own
-// registerTool overload; schemas still validate for real at runtime).
-function registerTool(server: McpServer, name: string, config: any, handler: any): void {
-  server.registerTool(name, config, handler)
 }
 
 /**
@@ -65,9 +58,8 @@ export async function autoInstallMissingRunners(activePlugins: string[]): Promis
 }
 
 /** Registers list_plugins / install_plugin / update_plugin. */
-export function registerPluginManagementTools(server: McpServer, activePlugins: string[]): void {
-  registerTool(
-    server,
+export function registerPluginManagementTools(server: McpToolRegistrar, activePlugins: string[]): void {
+  server.registerTool(
     'list_plugins',
     {
       title: 'List plugins',
@@ -111,8 +103,7 @@ export function registerPluginManagementTools(server: McpServer, activePlugins: 
     },
   )
 
-  registerTool(
-    server,
+  server.registerTool(
     'install_plugin',
     {
       title: 'Install a plugin',
@@ -161,8 +152,7 @@ export function registerPluginManagementTools(server: McpServer, activePlugins: 
     },
   )
 
-  registerTool(
-    server,
+  server.registerTool(
     'update_plugin',
     {
       title: 'Update a plugin',

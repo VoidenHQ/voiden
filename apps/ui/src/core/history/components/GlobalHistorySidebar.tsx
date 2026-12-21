@@ -1,10 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Clock, Copy, Check, Search, RotateCcw, Zap, ChevronDown, ChevronRight, Loader2, RefreshCw, FileText, X, Paperclip, AlertTriangle, ChevronsUpDown, ChevronsDownUp, Download, Trash2, Square, CheckSquare, MoreHorizontal } from 'lucide-react';
 import { HistoryCommitChip, matchesCommit } from './HistoryCommitChip';
+import { urlLabel } from '../urlLabel';
 import { useHistoryStore } from '../historyStore';
 import { readAllHistory, clearAllHistory, removeEntriesFromHistory, checkAttachmentChanges, AttachmentChange } from '../historyManager';
 import { FileAttachmentMeta, HistoryEntryWithFile } from '../types';
 import { getProjectPathFn, importCurlFn } from '../pipelineHooks';
+import { buildCopyCurl } from '../copyCurl';
+import { takeBasicAuthNode } from '../basicAuthTemplate';
+import { prepareEnvironmentForEntry } from '../replayEnvironment';
+import { useSwitchEnvironment } from '../useSwitchEnvironment';
 import { buildCurlForEntry, getHistoryRenderer, buildVoidFileForEntry, useEditorEnhancementStore, subscribePluginEvent } from '@/plugins';
 import { historyAdapterRegistry } from '../adapterRegistry';
 import { getSchema } from '@tiptap/core';
@@ -319,8 +324,7 @@ const EntryRow: React.FC<EntryRowProps> = ({ entry, query, copiedId, projectPath
   const bytes = entry.response.bytesContent;
   const fileName = entry.filePath ? toRelativePath(entry.filePath, projectPath) : '';
 
-  let urlDisplay = url;
-  try { const u = new URL(url); urlDisplay = u.host + u.pathname; } catch { }
+  const urlDisplay = urlLabel(url);
 
   return (
     <div
@@ -744,9 +748,13 @@ export const GlobalHistorySidebar: React.FC = () => {
     }
   }, []);
 
+  const switchEnvironment = useSwitchEnvironment();
+
   const handleReplay = useCallback(async (entry: HistoryEntryWithFile) => {
     await guardAttachments(entry, async () => {
       try {
+        // After the attachment check, so cancelling that leaves the environment as it was.
+        if (!(await prepareEnvironmentForEntry(entry, switchEnvironment, toast.info))) return;
         const base = entry.filePath
           ? (entry.filePath.split('/').pop()?.replace(/\.void$/, '') ?? 'replay')
           : 'replay';
@@ -756,22 +764,27 @@ export const GlobalHistorySidebar: React.FC = () => {
         const title = `replay-${base}-${dt}.void`;
 
         if (!importCurlFn) return;
-        const curl = buildCurlForEntry(entry, projectPath ?? undefined);
-        await importCurlFn(title, curl);
+        // The WebSocket and gRPC commands can't carry Basic auth with variables, so it is added as a block.
+        const { entry: replayed, authNode } = entry.source ? takeBasicAuthNode(entry) : { entry, authNode: undefined };
+        const curl = buildCurlForEntry(replayed, projectPath ?? undefined);
+        await importCurlFn(title, curl, { variablesFrom: entry.filePath || entry.variablesFrom, authNode });
       } catch { }
     });
-  }, [guardAttachments]);
+  }, [guardAttachments, switchEnvironment, projectPath]);
 
   const handleCopy = useCallback(async (entry: HistoryEntryWithFile) => {
     await guardAttachments(entry, async () => {
       try {
-        const curl = buildCurlForEntry(entry, projectPath ?? undefined);
+        const { curl, missingEnvironment } = await buildCopyCurl(entry, projectPath ?? undefined, entry.filePath || entry.variablesFrom, buildCurlForEntry);
         await navigator.clipboard.writeText(curl);
+        if (missingEnvironment) {
+          toast.warning(`"${missingEnvironment}", the environment this request ran in, no longer exists. Its variables were left as names.`);
+        }
         setCopiedId(entry.id);
         setTimeout(() => setCopiedId(null), 1500);
       } catch { }
     });
-  }, [guardAttachments]);
+  }, [guardAttachments, projectPath]);
 
   const handleToggleSelect = useCallback((id: string) => {
     setSelectedIds((prev) => {

@@ -680,11 +680,20 @@ A Claude skill can't carry this either: skills live in the agent's own setup, an
 install one. The plugin's own skill is for AI that *authors* `/tool` blocks in Voiden, not for agents
 calling hosted tools.
 
-**Where do captured values live?** On the server, per agent session: with
-stdio each agent has its own server process; with `--http` each client gets its own session
-(`Mcp-Session-Id`), dropped when it disconnects or after an hour idle. They are never shared between
-clients, and never loaded from the app's saved `.process.env.json`. Verification runs each tool on
-its own, so a chained tool's verify row should point at a section that doesn't depend on a prior call.
+**Where do captured values live?** On the server, separately for each client. With stdio each agent
+has its own server process, so nothing extra is needed. With `--http` it depends on the MCP version
+the client speaks:
+
+- **2026-07-28 and later (stateless):** a call that captures a value returns a `stateId` at the end of
+  its result. The agent passes it as the `stateId` argument on later calls. Every tool gets this
+  optional argument automatically; a tool that already declares its own `stateId` param keeps that one
+  and can't use carried-over values. The id is also in the result's `_meta.stateId`, so a Voiden MCP
+  request can capture it in a `runtime-variables` block with `{{$res.body._meta.stateId}}`.
+- **Older versions:** the client's session (`Mcp-Session-Id`) does this on its own.
+
+Either way the values are dropped after an hour idle, never shared between clients, and never loaded
+from the app's saved `.process.env.json`. Verification runs each tool on its own, so a chained tool's
+verify row should point at a section that doesn't depend on a prior call.
 
 **Does where I host `voiden-mcp` matter to Voiden?**
 No — it's a plain npm package with no Voiden-specific hosting logic in it, the same as any other

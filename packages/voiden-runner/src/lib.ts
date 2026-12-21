@@ -47,7 +47,9 @@ export type { ToolDef, ToolExtraction, ToolParamDef, ToolVerifyEntry, ToolVerify
 
 export { buildMcpServer, registerFixedTools } from './mcpServing.js'
 export { createMcpSessionStore, type McpSessionStore } from './mcpSessions.js'
-export type { BuildMcpServerOptions, SelectedEnv } from './mcpServing.js'
+export type { BuildMcpServerOptions } from './mcpServing.js'
+export { createMcpHttpServing, serveMcpStdio } from './mcpServer.js'
+export type { McpHttpServing, McpServerDefinition, McpServerState, McpToolRegistrar, RegisterMcpTools, SelectedEnv } from './mcpServer.js'
 
 // Opt-in — NOT part of registerFixedTools/buildMcpServer's shared tool set,
 // see managementTools.ts's own doc comment for why. Lets a caller give an

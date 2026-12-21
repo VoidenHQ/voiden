@@ -10,6 +10,14 @@ its version matches the Voiden desktop app it ships with.
   (`index`, `total`, `name`, `data`) in JavaScript, Python and shell during `--data` runs and files
   with a `data` block. It is empty outside a data run. Needs the `voiden-scripting` plugin with
   `voiden.iteration` support.
+- In a data-driven run (`--data`, or a file with its own `data` block), the JUnit report names each
+  test after the row's `name` (or `__name__`) column, for example `GET https://api.test/users (alice)`,
+  instead of `(iteration 6)`. Rows without a name keep `(iteration n)`. When several rows share a name
+  (or long names are cut to the same text) the row number is kept, `(admin, iteration 40)`, so the
+  failing row can be found. A secret that is also in the name is masked as `****`. A long name is cut
+  to 100 characters (a joined emoji counts as one) and newlines in it become spaces. Runs with no
+  data are unchanged, but test names in data runs change, so CI history keyed on the old names starts over.
+
 ### Fixed
 - Reports now show which request is which when a file has several requests with the same method
   and URL. The JUnit test name starts with the section's label (`Login - GET https://api.test/ok`),

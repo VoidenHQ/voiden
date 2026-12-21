@@ -139,5 +139,10 @@ export function maskSecrets<T extends RunEntry[]>(results: T): T {
     return value && typeof value === 'object' ? walk(value, byValue, '') : value
   }
 
-  return masked.map(entry => ({ ...entry, result: byValue(entry.result) })) as T
+  // A data row's name can hold a secret too (a CSV `name` column that is also sent as a token).
+  return masked.map(entry => ({
+    ...entry,
+    result: byValue(entry.result),
+    ...(entry.iterationName ? { iterationName: byValue(entry.iterationName) as string } : {}),
+  })) as T
 }

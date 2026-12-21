@@ -219,6 +219,7 @@ async function sendSecure(
       statusMessage: result.statusText,
       headers:       result.headers,
       body:          result.body,
+      error:         result.error,
       protocol:      result.protocol,
       operationType: result.operationType,
       requestMeta:   result.requestMeta,

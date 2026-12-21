@@ -936,6 +936,7 @@ const PanelContentInner = ({ panelId }: { panelId: string }) => {
                     tabId={docTab.tabId}
                     content={docTab.content ?? ""}
                     source={docTab.source}
+                    variablesFrom={docTab.variablesFrom}
                     panelId={panelId}
                     hasSearch
                     isActive={docTab.tabId === panelActiveTabId}
