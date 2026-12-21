@@ -309,6 +309,33 @@ function toRunResult(response: PipelineResponse, url: string, startMs: number): 
 
 // ─── Public API ───────────────────────────────────────────────────────────────
 
+/** The place of a data row in its run, for scripts (`voiden.iteration`). */
+export interface IterationInfo {
+  /** The row's position, counting from 1. */
+  index: number
+  /** How many rows the run has. */
+  total: number
+  /** The row's label (its `name` or `__name__` column). */
+  name?: string
+}
+
+/**
+ * What a script reads as `voiden.iteration` in a data-driven run: the row's position and label
+ * plus a copy of its values. `undefined` when the run has no data row.
+ */
+export function scriptIteration(
+  iteration: IterationInfo | undefined,
+  data: Record<string, string> | undefined,
+): { index: number; total: number; name?: string; data: Record<string, string> } | undefined {
+  if (!iteration) return undefined
+  return {
+    index: iteration.index,
+    total: iteration.total,
+    ...(iteration.name ? { name: iteration.name } : {}),
+    data: { ...(data ?? {}) },
+  }
+}
+
 export interface RunOptions {
   env?:         Record<string, string>
   /**
@@ -317,6 +344,8 @@ export interface RunOptions {
    * voiden.env.get() doesn't see them.
    */
   data?:        Record<string, string>
+  /** Where the current data row sits in its run: scripts read it, with `data`, as `voiden.iteration`. */
+  iteration?:   IterationInfo
   verbose?:     boolean
   skipPlugins?: ReadonlySet<string>
   /** Shared in-memory runtime variables map ({{process.xxx}}). Mutated in place after each section. */
@@ -476,12 +505,13 @@ export async function runVoidFile(
     ;(editor as any).__cliEnv         = env
     ;(editor as any).__cliVars        = runtimeVars   // shared reference — mutations propagate
     ;(editor as any).__cliCookies     = cookieJar     // → voiden.cookies in scripts
+    ;(editor as any).__cliIteration   = scriptIteration(options.iteration, options.data) // → voiden.iteration in scripts
     const requestJar = cookieJarTurnedOff(normalizedBlocks) ? undefined : cookieJar
     // Script sub-requests share the section's jar, so a login made with voiden.sendRequest()
     // reaches the request itself, and `cookie_jar: false` turns both off.
     ;(editor as any).__cliSendRequest = createCliScriptSendRequest(env, runtimeVars, options.projectRoot, options.network, requestJar)
     // The data row goes to the request so {{data.xxx}} resolves wherever {{KEY}} does. Script
-    // sub-requests (voiden.sendRequest) don't get it: scripts will read it through voiden.iteration.
+    // sub-requests (voiden.sendRequest) don't get it: scripts read it through voiden.iteration.
     const ipcAdapter = createCliElectron(env, runtimeVars, options.projectRoot, options.network, requestJar, tableRows(normalizedBlocks, 'cookies-table'), options.data)
 
     // Extract raw request info before executing — used to populate failure

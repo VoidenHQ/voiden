@@ -5,6 +5,11 @@ its version matches the Voiden desktop app it ships with.
 
 ## Unreleased
 
+### Added
+- Pre-request and post-response scripts can read the current data row as `voiden.iteration`
+  (`index`, `total`, `name`, `data`) in JavaScript, Python and shell during `--data` runs and files
+  with a `data` block. It is empty outside a data run. Needs the `voiden-scripting` plugin with
+  `voiden.iteration` support.
 ### Fixed
 - Reports now show which request is which when a file has several requests with the same method
   and URL. The JUnit test name starts with the section's label (`Login - GET https://api.test/ok`),

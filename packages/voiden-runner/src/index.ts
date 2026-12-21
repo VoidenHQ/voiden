@@ -578,6 +578,7 @@ program
         const { results } = await runVoidFile(file, {
           env,
           data: row?.values,
+          iteration: row && iteration && step.iterationTotal ? { index: iteration, total: step.iterationTotal, name: row.name } : undefined,
           verbose: opts.verbose,
           runtimeVars: fileVars,
           activePlugins,
