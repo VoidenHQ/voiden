@@ -9,11 +9,8 @@ import { resolveFiles } from './discovery.js'
 import { exportOpenApiFromPath, openApiFormatFor } from './openapiExport.js'
 import { discoverTools, verifyTools, validateTools, upsertToolStatus, registerToolsFromDecisions, planServedTools, getCommitSha } from './mcpToolCapability.js'
 import type { ToolDef } from './toolRegistry.js'
-import { registerFixedTools, type SelectedEnv } from './mcpServing.js'
-import { createMcpSessionStore } from './mcpSessions.js'
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
+import { registerFixedTools } from './mcpServing.js'
+import { createMcpHttpServing, serveMcpStdio, type McpServerDefinition } from './mcpServer.js'
 import { createServer as createHttpServer } from 'node:http'
 import { loadEnabledPlugins } from './plugins/loader.js'
 import { exportToCsv } from './report/csv.js'
@@ -1576,47 +1573,19 @@ mcpCmd
     const decisions = await planServedTools(projectRoot, env, activePlugins)
     const commitSha = getCommitSha(projectRoot)
     const servedCount = decisions.filter((d) => d.served).length
-    // Shared across calls so {{process.xxx}} runtime variables chain the
-    // same way they do for the stdio path and for @voiden/mcp.
-    const runtimeVars: Record<string, any> = {}
-    // Set by select_environment, read by run_request as its base env layer
-    // — shared by reference across calls the same way runtimeVars is.
-    const selectedEnv: SelectedEnv = { vars: {} }
+    const definition: McpServerDefinition = {
+      name: 'voiden-runner',
+      version: '1.0.0',
+      register: (server, { runtimeVars, selectedEnv }) => {
+        registerFixedTools(server, projectRoot, runtimeVars, activePlugins, selectedEnv)
+        registerToolsFromDecisions(server, decisions, env, runtimeVars, activePlugins, commitSha, projectRoot)
+      },
+    }
 
     if (opts.http) {
       const port = Number(opts.port)
       const host = opts.host
-      // Per-client — runtimeVars/selectedEnv above stay the stdio path's
-      // (one client per process); over HTTP every client gets its own.
-      const sessions = createMcpSessionStore(() => ({ runtimeVars: {} as Record<string, any>, selectedEnv: { vars: {} } as SelectedEnv }))
-
-      // A fresh McpServer + transport per HTTP request — this is how the
-      // SDK's own stateless example (examples/server/simpleStatelessStreamableHttp.js)
-      // does it, not an arbitrary choice: reusing one transport across
-      // requests returns 500s. Cheap: registration is just schema/handler
-      // wiring against the already-computed `decisions`, no re-verification.
-      const httpServer = createHttpServer(async (req, res) => {
-        try {
-          const session = sessions.forRequest(req, res)
-          const requestServer = new McpServer({ name: 'voiden-runner', version: '1.0.0' })
-          registerFixedTools(requestServer, projectRoot, session.runtimeVars, activePlugins, session.selectedEnv)
-          registerToolsFromDecisions(requestServer, decisions, env, session.runtimeVars, activePlugins, commitSha, projectRoot)
-          const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined })
-          await requestServer.connect(transport)
-          res.on('close', () => {
-            transport.close()
-            requestServer.close()
-          })
-          await transport.handleRequest(req, res)
-        } catch (err: any) {
-          console.error(chalk.red(`  ✗  Error handling MCP request: ${err?.message ?? String(err)}`))
-          if (!res.headersSent) {
-            res.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({
-              jsonrpc: '2.0', error: { code: -32603, message: 'Internal server error' }, id: null,
-            }))
-          }
-        }
-      })
+      const httpServer = createHttpServer(createMcpHttpServing(definition).handle)
       httpServer.listen(port, host, () => {
         console.error(chalk.green(`  ✓  voiden-runner mcp serve — listening on http://${host}:${port}/mcp`))
         console.error(chalk.gray(`     ${servedCount} tool(s) served (plus list_void_files, list_requests, run_request, write_result, list_environments, select_environment)`))
@@ -1630,10 +1599,7 @@ mcpCmd
       // reserved for the JSON-RPC stream, so nothing gets printed there.
       // Startup info goes to stderr only, same discipline @voiden/mcp's
       // own entrypoint already follows (it prints nothing).
-      const server = new McpServer({ name: 'voiden-runner', version: '1.0.0' })
-      registerFixedTools(server, projectRoot, runtimeVars, activePlugins, selectedEnv)
-      registerToolsFromDecisions(server, decisions, env, runtimeVars, activePlugins, commitSha, projectRoot)
-      await server.connect(new StdioServerTransport())
+      serveMcpStdio(definition)
     }
   })
 

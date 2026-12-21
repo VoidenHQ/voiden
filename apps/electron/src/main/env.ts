@@ -607,18 +607,14 @@ export async function replaceVariablesSecure(
     const processEnvPath = path.join(projectPath, '.voiden', '.process.env.json');
     const data = await fs.readFile(processEnvPath, 'utf-8');
     const raw = JSON.parse(data) || {};
-    // Detect old flat format (any root value is not a plain object)
-    const isOldFlat = Object.values(raw).some(
-      (v: any) => typeof v !== 'object' || v === null || Array.isArray(v)
+    // Top-level values that aren't environments: the old flat format, or ones
+    // a script left next to the scoped values. Scoped values win over them.
+    const unscoped = Object.fromEntries(
+      Object.entries(raw).filter(([, v]) => typeof v !== 'object' || v === null || Array.isArray(v)),
     );
-    if (isOldFlat) {
-      processVars = raw;
-    } else {
-      // New env-scoped format: merge __global__ + active env
-      const globalVars: Record<string, any> = raw['__global__'] ?? {};
-      const envVars: Record<string, any> = activeEnvPath ? (raw[activeEnvPath] ?? {}) : {};
-      processVars = { ...globalVars, ...envVars };
-    }
+    const globalVars: Record<string, any> = raw['__global__'] ?? {};
+    const envVars: Record<string, any> = activeEnvPath ? (raw[activeEnvPath] ?? {}) : {};
+    processVars = { ...unscoped, ...globalVars, ...envVars };
   } catch { /* file may not exist */ }
 
   if (processVarsOverlay) {

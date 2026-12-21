@@ -17,7 +17,7 @@ import { homedir } from 'os'
 import { join } from 'path'
 import { existsSync, readFileSync, writeFileSync, mkdirSync, chmodSync } from 'fs'
 import { randomBytes } from 'crypto'
-import type { OAuthClientInformationFull } from '@modelcontextprotocol/sdk/shared/auth.js'
+import type { OAuthClientInformationFull } from '@modelcontextprotocol/server'
 
 export interface StoredToken {
   clientId: string
