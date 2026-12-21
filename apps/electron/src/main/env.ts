@@ -508,18 +508,26 @@ ipcMain.handle("env:setActive", async (event:IpcMainInvokeEvent, envPath) => {
   await saveState(appState);
 });
 
+/** An environment picked by name; profile "default" means no profile. */
+export interface NamedEnvironment {
+  name: string;
+  profile: string;
+}
+
 /**
  * Resolve the selected environment and ancestor .env files for one request.
  * @param projectPath Workspace root.
  * @param requestFilePath Absolute path to a saved request, when available.
  * @param event IPC event used to read the correct window's selected environment.
+ * @param environment Environment to use instead of the selected one.
  * @returns Variables for this request.
  * @example await getRequestEnvironment(projectPath, requestFilePath, event)
  */
-export async function getRequestEnvironment(projectPath: string, requestFilePath?: string, event?: IpcMainInvokeEvent): Promise<Record<string, string>> {
+export async function getRequestEnvironment(projectPath: string, requestFilePath?: string, event?: IpcMainInvokeEvent, environment?: NamedEnvironment): Promise<Record<string, string>> {
   const appState = getAppState(event);
-  const activeEnvPath = appState.directories[projectPath]?.activeEnv;
-  const activeProfile = appState.directories[projectPath]?.activeProfile || null;
+  const activeEnvPath = environment ? environment.name : appState.directories[projectPath]?.activeEnv;
+  const selectedProfile = environment ? environment.profile : appState.directories[projectPath]?.activeProfile;
+  const activeProfile = selectedProfile && selectedProfile !== "default" ? selectedProfile : null;
   let env: Record<string, string> = {};
   if (activeEnvPath) {
     const { data } = await resolveEnvironmentData(projectPath, activeProfile, activeEnvPath);
@@ -586,6 +594,7 @@ export function substituteVariablesInText(
  * @param requestFilePath Absolute path to a saved request, when available.
  * @param event IPC event used to read the correct window's selected environment.
  * @param processVarsOverlay Optional in-flight runtime variables overriding persisted `.process.env.json`.
+ * @param environment Environment to use instead of the selected one.
  * @returns Text with available variables substituted.
  * @example await replaceVariablesSecure("{{HOST}}", projectPath, requestFilePath)
  */
@@ -595,11 +604,12 @@ export async function replaceVariablesSecure(
   requestFilePath?: string,
   event?: IpcMainInvokeEvent,
   processVarsOverlay?: Record<string, any>,
+  environment?: NamedEnvironment,
 ): Promise<string> {
 
   const appState = getAppState(event);
-  const activeEnvPath = appState.directories[projectPath]?.activeEnv;
-  const env = await getRequestEnvironment(projectPath, requestFilePath, event);
+  const activeEnvPath = environment ? environment.name : appState.directories[projectPath]?.activeEnv;
+  const env = await getRequestEnvironment(projectPath, requestFilePath, event, environment);
 
   // Load process/runtime variables from .voiden/.process.env.json (env-scoped)
   let processVars: Record<string, any> = {};
@@ -640,12 +650,12 @@ export async function replaceVariablesSecure(
 /**
  * IPC handler for variable replacement in Electron's main process.
  */
-ipcMain.handle("env:replaceVariables", async (event, text: string, requestFilePath?: string) => {
+ipcMain.handle("env:replaceVariables", async (event, text: string, requestFilePath?: string, environment?: NamedEnvironment) => {
   const activeProject = await getActiveProject(event);
   if (!activeProject) {
     return text;
   }
-  return replaceVariablesSecure(text, activeProject, requestFilePath, event);
+  return replaceVariablesSecure(text, activeProject, requestFilePath, event, undefined, environment);
 });
 
 ipcMain.handle("env:forRequest", async (event: IpcMainInvokeEvent, requestFilePath: string) => {

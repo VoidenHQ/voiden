@@ -3,6 +3,7 @@ import ReactCodeMirror from '@uiw/react-codemirror';
 import { useHistoryStore } from '../historyStore';
 import { readHistory, clearHistory, checkAttachmentChanges, AttachmentChange } from '../historyManager';
 import { getProjectPathFn, importCurlFn } from '../pipelineHooks';
+import { buildCopyCurl } from '../copyCurl';
 import { prepareEnvironmentForEntry } from '../replayEnvironment';
 import { useSwitchEnvironment } from '../useSwitchEnvironment';
 import { HistoryEntry, getEntryMeta, getEntryPluginId } from '../types';
@@ -15,7 +16,11 @@ import { useResponseStore } from '@/core/request-engine/stores/responseStore';
 import { METHOD_COLORS } from '@/constants';
 import { Tip } from '@/core/components/ui/Tip';
 import { useGetPanelTabs } from '@/core/layout/hooks';
-import { buildCurlForEntry, getHistoryRenderer } from '@/plugins';
+import { buildCurlForEntry, getHistoryRenderer, useEditorEnhancementStore } from '@/plugins';
+import { getSchema } from '@tiptap/core';
+import { voidenExtensions } from '@/core/editors/voiden/extensions';
+import { prosemirrorToMarkdown } from '@/core/file-system/hooks/useFileSystem';
+import { takeBasicAuthNode } from '../basicAuthTemplate';
 import { toast } from '@/core/components/ui/sonner';
 
 // ─── Code viewer ─────────────────────────────────────────────────────────────
@@ -726,9 +731,10 @@ export const HistorySidebar: React.FC = () => {
   const switchEnvironment = useSwitchEnvironment();
 
   const handleReplay = useCallback(async (entry: HistoryEntry) => {
-    if (!(await prepareEnvironmentForEntry(entry, switchEnvironment, toast.info))) return;
     await guardAttachments(entry, async () => {
       try {
+        // After the attachment check, so cancelling that leaves the environment as it was.
+        if (!(await prepareEnvironmentForEntry(entry, switchEnvironment, toast.info))) return;
         const base = activeSource
           ? (activeSource.split('/').pop()?.replace(/\.void$/, '') ?? 'replay')
           : 'replay';
@@ -742,20 +748,21 @@ export const HistorySidebar: React.FC = () => {
         await importCurlFn(title, curl);
       } catch { }
     });
-  }, [activeSource, guardAttachments, switchEnvironment]);
+  }, [activeSource, guardAttachments, switchEnvironment, projectPath]);
 
   const handleCopy = useCallback(async (entry: HistoryEntry) => {
     await guardAttachments(entry, async () => {
       try {
-        // History stores {{NAME}}; fill the values in here so the copied command runs in a terminal. Replay must not.
-        const curl = buildCurlForEntry(entry, projectPath ?? undefined);
-        const resolved = await (window as any).electron?.env?.replaceVariables(curl, activeSource ?? undefined) ?? curl;
-        await navigator.clipboard.writeText(resolved);
+        const { curl, missingEnvironment } = await buildCopyCurl(entry, projectPath ?? undefined, activeSource ?? undefined, buildCurlForEntry);
+        await navigator.clipboard.writeText(curl);
+        if (missingEnvironment) {
+          toast.warning(`"${missingEnvironment}", the environment this request ran in, no longer exists. Its variables were left as names.`);
+        }
         setCopied(entry.id);
         setTimeout(() => setCopied(null), 1500);
       } catch { }
     });
-  }, [guardAttachments, switchEnvironment]);
+  }, [activeSource, guardAttachments, projectPath]);
 
   const handleClear = useCallback(async () => {
     if (!activeSource) return;
@@ -871,8 +878,18 @@ export const HistorySidebar: React.FC = () => {
       for (const entry of dayEntries) {
         const adapter = historyAdapterRegistry.get(getEntryPluginId(entry));
         if (!adapter?.exportToVoid) continue;
-        const markdown = await adapter.exportToVoid(entry);
+        // The adapter only knows headers, so Basic auth with variables is added as its own block.
+        const { entry: withoutAuth, authNode } = takeBasicAuthNode(entry);
+        let markdown = await adapter.exportToVoid(withoutAuth);
         if (!markdown) continue;
+        if (authNode) {
+          const schema = getSchema([...voidenExtensions, ...useEditorEnhancementStore.getState().voidenExtensions]);
+          if (schema.nodes.auth) {
+            const authBlock = prosemirrorToMarkdown(JSON.stringify({ type: 'doc', content: [authNode] }), schema)
+              .replace(/^\s*---\n[\s\S]*?\n---\n/, ''); // the file already has a header
+            markdown = `${markdown.trimEnd()}\n\n${authBlock.trim()}\n`;
+          }
+        }
         const d = new Date(entry.timestamp);
         const timeStr = `${String(d.getHours()).padStart(2, '0')}-${String(d.getMinutes()).padStart(2, '0')}-${String(d.getSeconds()).padStart(2, '0')}`;
         const fileName = `${tabBasename}-${timeStr}.void`;

@@ -5,6 +5,7 @@ import { useHistoryStore } from '../historyStore';
 import { readAllHistory, clearAllHistory, removeEntriesFromHistory, checkAttachmentChanges, AttachmentChange } from '../historyManager';
 import { FileAttachmentMeta, HistoryEntryWithFile } from '../types';
 import { getProjectPathFn, importCurlFn } from '../pipelineHooks';
+import { buildCopyCurl } from '../copyCurl';
 import { prepareEnvironmentForEntry } from '../replayEnvironment';
 import { useSwitchEnvironment } from '../useSwitchEnvironment';
 import { buildCurlForEntry, getHistoryRenderer, buildVoidFileForEntry, useEditorEnhancementStore, subscribePluginEvent } from '@/plugins';
@@ -749,9 +750,10 @@ export const GlobalHistorySidebar: React.FC = () => {
   const switchEnvironment = useSwitchEnvironment();
 
   const handleReplay = useCallback(async (entry: HistoryEntryWithFile) => {
-    if (!(await prepareEnvironmentForEntry(entry, switchEnvironment, toast.info))) return;
     await guardAttachments(entry, async () => {
       try {
+        // After the attachment check, so cancelling that leaves the environment as it was.
+        if (!(await prepareEnvironmentForEntry(entry, switchEnvironment, toast.info))) return;
         const base = entry.filePath
           ? (entry.filePath.split('/').pop()?.replace(/\.void$/, '') ?? 'replay')
           : 'replay';
@@ -765,20 +767,21 @@ export const GlobalHistorySidebar: React.FC = () => {
         await importCurlFn(title, curl);
       } catch { }
     });
-  }, [guardAttachments, switchEnvironment]);
+  }, [guardAttachments, switchEnvironment, projectPath]);
 
   const handleCopy = useCallback(async (entry: HistoryEntryWithFile) => {
     await guardAttachments(entry, async () => {
       try {
-        // History stores {{NAME}}; fill the values in here so the copied command runs in a terminal. Replay must not.
-        const curl = buildCurlForEntry(entry, projectPath ?? undefined);
-        const resolved = await (window as any).electron?.env?.replaceVariables(curl, entry.filePath || undefined) ?? curl;
-        await navigator.clipboard.writeText(resolved);
+        const { curl, missingEnvironment } = await buildCopyCurl(entry, projectPath ?? undefined, entry.filePath || undefined, buildCurlForEntry);
+        await navigator.clipboard.writeText(curl);
+        if (missingEnvironment) {
+          toast.warning(`"${missingEnvironment}", the environment this request ran in, no longer exists. Its variables were left as names.`);
+        }
         setCopiedId(entry.id);
         setTimeout(() => setCopiedId(null), 1500);
       } catch { }
     });
-  }, [guardAttachments, switchEnvironment]);
+  }, [guardAttachments, projectPath]);
 
   const handleToggleSelect = useCallback((id: string) => {
     setSelectedIds((prev) => {

@@ -3,57 +3,74 @@
  *
  * pre-processing  (priority 50): captures the active tab's file path and project path,
  *   and starts looking up the commit the file is at while the request is in flight.
+ * request-compilation, pre-send (priority 1): note the variable values and environment in use,
+ *   so the entry can be saved with variable names instead of values.
  * post-processing (priority 50): asks the adapter registry which plugin owns this
  *   request, delegates entry building to it, then persists the result.
  *   Falls back to inline REST-API logic if no adapter is registered yet.
  */
 
-import { FileAttachmentMeta, HistoryEntry, HistoryGitInfo } from './types';
+import { FileAttachmentMeta, HistoryEntry, HistoryEnvironment, HistoryGitInfo } from './types';
 import { useHistoryStore } from './historyStore';
 import { appendToHistory } from './historyManager';
 import { historyAdapterRegistry } from './adapterRegistry';
 import { captureFileRevision } from './fileRevision';
 import { captureEnvironment } from './replayEnvironment';
+import { VariableNames, hidePlaceholders, showPlaceholders } from './variableNames';
+import { PipelineStage } from '@/core/request-engine/pipeline/types';
 import { stringifyJsonSafe } from '@/core/request-engine/parseJsonSafe';
 
-/**
- * Entries are built with variables resolved. Before one is saved (and later exported, copied
- * or replayed), put `{{NAME}}` back wherever a variable's value appears, the echoed response included.
- */
-async function restoreVariableNames(entry: HistoryEntry, requestState: any, filePath: string | null): Promise<HistoryEntry> {
-  const names = new Set(
-    Array.from(JSON.stringify(requestState).matchAll(/\{\{\s*([^{}$\s][^{}]*?)\s*\}\}/g), (m) => m[1]),
-  );
-  const replacements: [string, string][] = [];
-  for (const name of names) {
-    const placeholder = `{{${name}}}`;
-    let value: unknown;
-    try {
-      value = await (window as any).electron?.env?.replaceVariables(placeholder, filePath ?? undefined);
-    } catch {
-      continue;
-    }
-    // shortcut: values under 6 chars stay as they are, since replacing "1" or "dev" would mangle the entry
-    if (typeof value !== 'string' || value === placeholder || value.length < 6) continue;
-    for (const form of new Set([value, encodeURIComponent(value), JSON.stringify(value).slice(1, -1)])) {
-      replacements.push([form, placeholder]);
-    }
-  }
-  if (replacements.length === 0) return entry;
-  replacements.sort((a, b) => b[0].length - a[0].length);
+/** What is noted about a request while it is prepared, for saving its entry once the response is in. */
+interface PreparedNotes {
+  names: VariableNames;
+  env?: HistoryEnvironment;
+}
 
-  const walk = (node: any): any => {
-    if (typeof node === 'string') {
-      return replacements.reduce((text, [value, placeholder]) => text.split(value).join(placeholder), node);
-    }
-    if (Array.isArray(node)) return node.map(walk);
-    if (node && typeof node === 'object') {
-      return Object.fromEntries(Object.entries(node).map(([k, v]) => [k, walk(v)]));
-    }
-    return node;
-  };
-  const { id, timestamp, ...rest } = entry;
-  return { id, timestamp, ...walk(JSON.parse(JSON.stringify(rest))) };
+/** Kept per request: requests can overlap, and a prepared request is not always sent. */
+const preparedNotes = new WeakMap<object, PreparedNotes>();
+
+async function isHistoryEnabled(): Promise<boolean> {
+  const settings = await (window as any).electron?.userSettings?.get();
+  return !!settings?.history?.enabled;
+}
+
+/** Stage 2 hook. Runs before {{process.*}} is filled in, and is the only stage that is given the auth settings. */
+export async function compilationHistoryHook(context: any): Promise<void> {
+  const { requestState, auth } = context;
+  if (!requestState || savesOwnHistory(requestState.protocolType) || !(await isHistoryEnabled())) return;
+  const names = new VariableNames();
+  names.collect(requestState);
+  names.collect(auth?.config);
+  names.collectBasicAuth(auth, requestState.headers);
+  preparedNotes.set(requestState, { names });
+  await names.readRuntimeValues();
+}
+
+/** Notes the values and environment in use right now. */
+async function readNotes(notes: PreparedNotes, requestState: any): Promise<void> {
+  notes.names.collect(requestState);
+  const [env] = await Promise.all([
+    captureEnvironment(),
+    notes.names.readRuntimeValues(),
+    notes.names.readEnvironmentValues(requestState.metadata?.requestFilePath ?? cachedFilePath),
+  ]);
+  notes.env = env;
+}
+
+/** Stage 5 hook, the last one before sending: notes the values and environment the request goes out with. */
+export async function preSendHistoryHook(context: any): Promise<void> {
+  const notes = preparedNotes.get(context.requestState);
+  if (notes) await readNotes(notes, context.requestState);
+}
+
+/** Registers every history hook. Pre-send runs before scripts, which can change variables. */
+export function registerHistoryHooks(registry: {
+  registerHook: (extensionId: string, stage: PipelineStage, handler: any, priority?: number) => void;
+}): void {
+  registry.registerHook('core-history', PipelineStage.PreProcessing, preProcessingHistoryHook, 50);
+  registry.registerHook('core-history', PipelineStage.RequestCompilation, compilationHistoryHook, 1);
+  registry.registerHook('core-history', PipelineStage.PreSend, preSendHistoryHook, 1);
+  registry.registerHook('core-history', PipelineStage.PostProcessing, postProcessingHistoryHook, 50);
 }
 
 /** Cached between pre-processing and post-processing within a single request */
@@ -186,13 +203,14 @@ export async function postProcessingHistoryHook(context: any): Promise<void> {
     const retentionDays = Math.min(90, Math.max(1, settings?.history?.retention_days ?? 2));
 
     const adapter = historyAdapterRegistry.findForContext(context);
+    const writtenRequest = hidePlaceholders(requestState);
 
     let entry: HistoryEntry;
 
     if (adapter) {
       // ── Adapter path: plugin owns serialisation ───────────────────────────
       // Inject projectPath so the adapter can resolve project-relative file paths
-      const pluginEntry = await adapter.captureEntry({ ...context, _projectPath: projectPath });
+      const pluginEntry = await adapter.captureEntry({ ...context, requestState: writtenRequest, _projectPath: projectPath });
 
       entry = {
         id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
@@ -207,12 +225,18 @@ export async function postProcessingHistoryHook(context: any): Promise<void> {
       };
     } else {
       // ── Fallback path: inline REST-API logic (no adapter registered yet) ──
-      entry = await buildFallbackEntry(requestState, responseState, projectPath);
+      entry = await buildFallbackEntry(writtenRequest, responseState, projectPath);
     }
 
-    entry = await restoreVariableNames(entry, requestState, filePath);
-    const env = await captureEnvironment();
-    if (env) entry.env = env;
+    entry = showPlaceholders(entry);
+    let notes = preparedNotes.get(requestState);
+    if (!notes) {
+      // History was turned on, or the request object replaced, after the request was prepared.
+      notes = { names: new VariableNames() };
+      await readNotes(notes, { ...requestState, metadata: { requestFilePath: filePath } });
+    }
+    entry = notes.names.restore(entry);
+    if (notes.env) entry.env = notes.env;
 
     const git = await settleGitLookup(gitLookup);
     if (git) entry.git = git;

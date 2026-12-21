@@ -6,11 +6,13 @@
 import { HistoryEntry } from './types';
 import { prosemirrorToMarkdown } from '@/core/file-system/hooks/useFileSystem';
 import { getSchema } from '@tiptap/core';
+import { takeBasicAuthNode } from './basicAuthTemplate';
 
 export function buildVoidMarkdownFromEntry(
-  entry: HistoryEntry,
+  savedEntry: HistoryEntry,
   schema: ReturnType<typeof getSchema>,
 ): string {
+  const { entry, authNode } = takeBasicAuthNode(savedEntry);
   const content: any[] = [];
 
   // Request node — wraps method + url as a single request block
@@ -47,6 +49,8 @@ export function buildVoidMarkdownFromEntry(
       }],
     });
   }
+
+  if (authNode && schema.nodes.auth) content.push(authNode);
 
   const ct = (entry.request.contentType ?? '').toLowerCase();
 

@@ -22,6 +22,7 @@ describe('history does not persist resolved variable values', () => {
         },
         utils: { pathJoin: async (...parts: string[]) => parts.join('/') },
         git: { updateGitignore: async () => {} },
+        variables: { readMerged: async () => ({ session: vars['process.session'] }) },
         env: {
           replaceVariables: async (t: string) => resolve(t),
           load: async () => ({ activeEnv: 'staging', activeProfile: null, data: {}, displayNames: {} }),

@@ -20,7 +20,8 @@ export async function captureEnvironment(): Promise<HistoryEnvironment | undefin
   }
 }
 
-async function environmentExists(env: HistoryEnvironment, current: any): Promise<boolean> {
+export async function environmentExists(env: HistoryEnvironment, loaded?: any): Promise<boolean> {
+  const current = loaded ?? (await electron()?.env?.load());
   if (profileOf(current?.activeProfile) === env.profile) return !!current?.data?.[env.name];
   try {
     const trees = await electron().env.getYamlTrees(env.profile === 'default' ? undefined : env.profile);

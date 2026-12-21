@@ -1665,8 +1665,8 @@ export const getPlugins = async () => {
 
   // ── Core history (not a plugin — registered here so it survives plugin reloads) ──
   {
-    const { hookRegistry: hr, PipelineStage } = await import('@/core/request-engine/pipeline');
-    const { preProcessingHistoryHook, postProcessingHistoryHook, initHistoryContext } = await import('@/core/history/pipelineHooks');
+    const { hookRegistry: hr } = await import('@/core/request-engine/pipeline');
+    const { registerHistoryHooks, initHistoryContext } = await import('@/core/history/pipelineHooks');
 
     hr.unregisterExtension('core-history');
 
@@ -1728,8 +1728,7 @@ export const getPlugins = async () => {
       },
     );
 
-    hr.registerHook('core-history', PipelineStage.PreProcessing, preProcessingHistoryHook, 50);
-    hr.registerHook('core-history', PipelineStage.PostProcessing, postProcessingHistoryHook, 50);
+    registerHistoryHooks(hr);
   }
 
   const extensions = getQueryClient().getQueryData(["extensions"]) as any[];
