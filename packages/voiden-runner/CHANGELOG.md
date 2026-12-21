@@ -5,6 +5,13 @@ its version matches the Voiden desktop app it ships with.
 
 ## Unreleased
 
+### Added
+- In a `--data` run, the JUnit report names each test after the row's `name` (or `__name__`) column,
+  for example `GET https://api.test/users (alice)`, instead of `(iteration 6)`. Rows without a name
+  keep `(iteration n)`, and two rows with the same name get ` #2`, ` #3` so none is hidden. A long
+  name is cut to 100 characters and newlines in it become spaces. Runs without `--data` are
+  unchanged.
+
 ### Fixed
 - Reports now show which request is which when a file has several requests with the same method
   and URL. The JUnit test name starts with the section's label (`Login - GET https://api.test/ok`),

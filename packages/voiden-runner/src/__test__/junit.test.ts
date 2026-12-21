@@ -437,4 +437,141 @@ describe('exportToJunit', () => {
       expect(new Set(names(xml)).size).toBe(2)
     })
   })
+
+  describe('data rows with a name column', () => {
+    it("uses the row's name instead of 'iteration N'", () => {
+      const xml = render([
+        { file: 'a.void', iteration: 1, iterationName: 'alice', result: ok() },
+        { file: 'a.void', iteration: 2, iterationName: 'bob', result: ok() },
+      ])
+      expect(names(xml)).toEqual(['GET https://api.test/ok (alice)', 'GET https://api.test/ok (bob)'])
+      expect(xml).not.toContain('iteration')
+    })
+
+    it("keeps 'iteration N' for rows without a name, in the same run", () => {
+      const xml = render([
+        { file: 'a.void', iteration: 1, iterationName: 'alice', result: ok() },
+        { file: 'a.void', iteration: 2, result: ok() },
+        { file: 'a.void', iteration: 3, iterationName: '', result: ok() },
+        { file: 'a.void', iteration: 4, iterationName: '   ', result: ok() },
+      ])
+      expect(names(xml)).toEqual([
+        'GET https://api.test/ok (alice)',
+        'GET https://api.test/ok (iteration 2)',
+        'GET https://api.test/ok (iteration 3)',
+        'GET https://api.test/ok (iteration 4)',
+      ])
+    })
+
+    it('puts the section label before the method and the row name after the URL', () => {
+      const xml = render([{ file: 'a.void', label: 'Login', iteration: 6, iterationName: 'carol', result: ok() }])
+      expect(names(xml)).toEqual(['Login - GET https://api.test/ok (carol)'])
+    })
+
+    it('trims the name', () => {
+      const xml = render([{ file: 'a.void', iteration: 1, iterationName: '  dave  ', result: ok() }])
+      expect(names(xml)).toEqual(['GET https://api.test/ok (dave)'])
+    })
+
+    it('escapes < & " in the name', () => {
+      const xml = render([{ file: 'a.void', iteration: 1, iterationName: `<a> & "b"`, result: ok() }])
+      expect(xml).toContain('(&lt;a&gt; &amp; &quot;b&quot;)"')
+      expect(xml).not.toContain('<a>')
+    })
+
+    it('keeps test names unique when two rows have the same name', () => {
+      const xml = render([
+        { file: 'a.void', iteration: 1, iterationName: 'same', result: ok() },
+        { file: 'a.void', iteration: 2, iterationName: 'same', result: ok({ success: false, status: 500, statusText: 'x', error: 'boom' }) },
+      ])
+      const n = names(xml)
+      expect(new Set(n).size).toBe(2)
+      expect(n[0]).toBe('GET https://api.test/ok (same)')
+      expect(n[1]).toBe('GET https://api.test/ok (same) #2')
+      // the failing second row is not hidden
+      expect(count(xml, /<failure|<error/g)).toBeGreaterThan(0)
+    })
+
+    it('does not treat a name that looks like a number or contains parentheses specially', () => {
+      const xml = render([
+        { file: 'a.void', iteration: 1, iterationName: '42', result: ok() },
+        { file: 'a.void', iteration: 2, iterationName: 'a (b)', result: ok() },
+      ])
+      expect(names(xml)).toEqual(['GET https://api.test/ok (42)', 'GET https://api.test/ok (a (b))'])
+    })
+
+    it('collapses newlines, tabs and repeated spaces in a name to single spaces', () => {
+      const xml = render([
+        { file: 'a.void', iteration: 1, iterationName: 'line1\nline2', result: ok() },
+        { file: 'a.void', iteration: 2, iterationName: 'tab\there', result: ok() },
+        { file: 'a.void', iteration: 3, iterationName: 'a    b', result: ok() },
+        { file: 'a.void', iteration: 4, iterationName: '\n\t ', result: ok() },
+      ])
+      expect(names(xml)).toEqual([
+        'GET https://api.test/ok (line1 line2)',
+        'GET https://api.test/ok (tab here)',
+        'GET https://api.test/ok (a b)',
+        'GET https://api.test/ok (iteration 4)',
+      ])
+    })
+
+    it('cuts a very long name to 100 characters with an ellipsis', () => {
+      const xml = render([{ file: 'a.void', iteration: 1, iterationName: 'x'.repeat(1200), result: ok() }])
+      expect(names(xml)).toEqual([`GET https://api.test/ok (${'x'.repeat(100)}…)`])
+    })
+
+    it('does not cut a name of exactly 100 characters', () => {
+      const xml = render([{ file: 'a.void', iteration: 1, iterationName: 'y'.repeat(100), result: ok() }])
+      expect(names(xml)).toEqual([`GET https://api.test/ok (${'y'.repeat(100)})`])
+    })
+
+    it('does not split an emoji when cutting', () => {
+      const xml = render([{ file: 'a.void', iteration: 1, iterationName: '😀'.repeat(150), result: ok() }])
+      const name = names(xml)[0]
+      expect(name).toBe(`GET https://api.test/ok (${'😀'.repeat(100)}…)`)
+      expect(name).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])/)
+    })
+
+    it('keeps names unique when two long names are cut to the same text', () => {
+      const xml = render([
+        { file: 'a.void', iteration: 1, iterationName: 'z'.repeat(150) + '1', result: ok() },
+        { file: 'a.void', iteration: 2, iterationName: 'z'.repeat(150) + '2', result: ok() },
+      ])
+      const n = names(xml)
+      expect(new Set(n).size).toBe(2)
+      expect(n[1]).toMatch(/ #2$/)
+    })
+
+    it('keeps names unique when they differ only in characters XML cannot hold', () => {
+      const xml = render([
+        { file: 'a.void', iteration: 1, iterationName: 'a\x01', result: ok() },
+        { file: 'a.void', iteration: 2, iterationName: 'a', result: ok() },
+        { file: 'a.void', iteration: 3, iterationName: 'a\x00\x1b', result: ok() },
+      ])
+      const n = names(xml)
+      expect(new Set(n).size).toBe(3)
+      expect(n[0]).toBe('GET https://api.test/ok (a)')
+    })
+
+    it('keeps names unique when a lone surrogate is the only difference', () => {
+      const xml = render([
+        { file: 'a.void', iteration: 1, iterationName: 'b\ud83d', result: ok() },
+        { file: 'a.void', iteration: 2, iterationName: 'b', result: ok() },
+      ])
+      expect(new Set(names(xml)).size).toBe(2)
+    })
+
+    it('does the same for section labels', () => {
+      const xml = render([
+        { file: 'a.void', label: 'L\x01', result: ok() },
+        { file: 'a.void', label: 'L', result: ok() },
+      ])
+      expect(new Set(names(xml)).size).toBe(2)
+    })
+
+    it('ignores a name when the request is not part of a data run', () => {
+      const xml = render([{ file: 'a.void', iterationName: 'x', result: ok() }])
+      expect(names(xml)).toEqual(['GET https://api.test/ok'])
+    })
+  })
 })

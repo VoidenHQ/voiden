@@ -411,7 +411,7 @@ values are all empty, are skipped. Every row must have as many values as the
 header has columns.
 
 A column called `name` (in any letter case) or `__name__` labels the row in
-the output. A `name` column is still a value too (`{{data.name}}`), while
+the output: in the terminal and in the test names of the JUnit report. A `name` column is still a value too (`{{data.name}}`), while
 `__name__` is only a label, for when the label shouldn't be sent.
 
 ### JSON
@@ -776,7 +776,8 @@ voiden-runner run ./tests/ --junit ./results/
 ```
 
 The report has one `<testsuite>` per `.void` file and one `<testcase>` per
-request (`name` is `METHOD url`, plus `(iteration n)` in a [`--data`](#data-driven-runs) run;
+request (`name` is `METHOD url`, plus the row's `name` in a [`--data`](#data-driven-runs) run:
+`GET https://api.test/users (alice)`, or `(iteration n)` for a row without a name;
 `classname` is the file, relative to the working directory). When the request sits in a
 section with a label (a request separator), the label comes first: `Login - GET https://api.test/ok`.
 Each test case is exactly one of:
@@ -791,7 +792,9 @@ Each test case is exactly one of:
 Names are unique within a suite, because GitLab and some other tools keep only the first
 test case with a given name, which could hide a failing repeat. When two requests in one file still
 end up with the same name (the same method and URL with no labels, or the same label twice), the
-later ones get ` #2`, ` #3`, and so on. A name that is already unique is left as it is.
+later ones get ` #2`, ` #3`, and so on (this also covers two data rows with the same name).
+A row name is shown on one line (newlines and tabs become spaces) and cut to 100 characters.
+A name that is already unique is left as it is.
 
 Request and response headers and bodies are never written to the JUnit file, so
 it is safe to publish as a CI artifact; assertion values are truncated to 200

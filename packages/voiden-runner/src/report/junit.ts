@@ -117,9 +117,30 @@ function displayPath(file: string): string {
   return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel.split(sep).join('/') : file
 }
 
-function toTestCase(file: string, result: RunResult, iteration?: number, sectionLabel?: string): TestCase {
+const MAX_ROW_NAME_CHARS = 100
+
+/**
+ * A data row's name as it appears in a test name: one line, at most 100 characters (counted as
+ * characters, so an emoji is never cut in half). Empty after cleaning means "no name".
+ */
+function shortRowName(name?: string): string {
+  const oneLine = (name ?? '').replace(INVALID_XML_CHARS, '').replace(/\s+/g, ' ').trim()
+  const chars = Array.from(oneLine)
+  return chars.length > MAX_ROW_NAME_CHARS ? chars.slice(0, MAX_ROW_NAME_CHARS).join('') + '…' : oneLine
+}
+
+function toTestCase(
+  file: string,
+  result: RunResult,
+  iteration?: number,
+  sectionLabel?: string,
+  iterationName?: string,
+): TestCase {
   const label = result.method || result.protocol.toUpperCase()
-  const suffix = iteration ? ` (iteration ${iteration})` : ''
+  // A data row with a `name` column is shown by that name, so a CI dashboard reads
+  // "GET /users (alice)" and not "(iteration 6)". Rows without one keep the number.
+  const rowName = shortRowName(iterationName)
+  const suffix = iteration ? (rowName ? ` (${rowName})` : ` (iteration ${iteration})`) : ''
   const prefix = sectionLabel ? `${sectionLabel} - ` : ''
   return {
     // Characters XML cannot hold are dropped here, not when the file is written, so two names
@@ -205,9 +226,9 @@ export function exportToJunit(
   outputPath = resolveReportPath(outputPath, 'xml')
 
   const suites = new Map<string, TestCase[]>()
-  for (const { file: rawFile, label, result, iteration } of results) {
+  for (const { file: rawFile, label, result, iteration, iterationName } of results) {
     const file = displayPath(rawFile)
-    const tc = toTestCase(file, result, iteration, label)
+    const tc = toTestCase(file, result, iteration, label, iterationName)
     const cases = suites.get(file)
     if (cases) cases.push(tc)
     else suites.set(file, [tc])
