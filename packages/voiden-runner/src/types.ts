@@ -52,7 +52,7 @@ export interface RunEntry {
   iteration?: number
   /** How many rows the iteration's data has. Only used for printing. */
   iterationTotal?: number
-  /** The row's label, from its `name` column. Only used for printing. */
+  /** The row's label, from its `name` column. Printed in the terminal and used in JUnit test names. */
   iterationName?: string
   result: RunResult
 }

@@ -119,14 +119,42 @@ function displayPath(file: string): string {
 
 const MAX_ROW_NAME_CHARS = 100
 
+// Counts what a reader sees as one character (a joined emoji is one), not code points.
+const segmenter = typeof Intl !== 'undefined' && 'Segmenter' in Intl
+  ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+  : undefined
+const toChars = (text: string): string[] =>
+  segmenter ? Array.from(segmenter.segment(text), part => part.segment) : Array.from(text)
+
 /**
- * A data row's name as it appears in a test name: one line, at most 100 characters (counted as
- * characters, so an emoji is never cut in half). Empty after cleaning means "no name".
+ * A data row's name as it appears in a test name: one line, at most 100 characters (an emoji is
+ * never cut in half). Empty after cleaning means "no name".
  */
 function shortRowName(name?: string): string {
   const oneLine = (name ?? '').replace(INVALID_XML_CHARS, '').replace(/\s+/g, ' ').trim()
-  const chars = Array.from(oneLine)
+  const chars = toChars(oneLine)
   return chars.length > MAX_ROW_NAME_CHARS ? chars.slice(0, MAX_ROW_NAME_CHARS).join('') + '…' : oneLine
+}
+
+/**
+ * The row names that more than one row of the same file shares (or that are cut to the same
+ * text). Those keep the row number in the test name, so the report still shows which row failed.
+ */
+function sharedRowNames(results: RunEntry[]): Map<string, Set<string>> {
+  const rowsByName = new Map<string, Map<string, Set<number>>>()
+  for (const { file, iteration, iterationName } of results) {
+    const name = shortRowName(iterationName)
+    if (!iteration || !name) continue
+    const key = displayPath(file)
+    const names = rowsByName.get(key) ?? new Map<string, Set<number>>()
+    names.set(name, (names.get(name) ?? new Set<number>()).add(iteration))
+    rowsByName.set(key, names)
+  }
+  const shared = new Map<string, Set<string>>()
+  for (const [file, names] of rowsByName) {
+    shared.set(file, new Set([...names].filter(([, rows]) => rows.size > 1).map(([name]) => name)))
+  }
+  return shared
 }
 
 function toTestCase(
@@ -135,12 +163,15 @@ function toTestCase(
   iteration?: number,
   sectionLabel?: string,
   iterationName?: string,
+  sharedNames?: Set<string>,
 ): TestCase {
   const label = result.method || result.protocol.toUpperCase()
   // A data row with a `name` column is shown by that name, so a CI dashboard reads
   // "GET /users (alice)" and not "(iteration 6)". Rows without one keep the number.
   const rowName = shortRowName(iterationName)
-  const suffix = iteration ? (rowName ? ` (${rowName})` : ` (iteration ${iteration})`) : ''
+  // A name several rows share also gets the row number, so the failing row can be found.
+  const named = sharedNames?.has(rowName) ? `${rowName}, iteration ${iteration}` : rowName
+  const suffix = iteration ? (rowName ? ` (${named})` : ` (iteration ${iteration})`) : ''
   const prefix = sectionLabel ? `${sectionLabel} - ` : ''
   return {
     // Characters XML cannot hold are dropped here, not when the file is written, so two names
@@ -225,10 +256,11 @@ export function exportToJunit(
   results = maskSecrets(results)
   outputPath = resolveReportPath(outputPath, 'xml')
 
+  const shared = sharedRowNames(results)
   const suites = new Map<string, TestCase[]>()
   for (const { file: rawFile, label, result, iteration, iterationName } of results) {
     const file = displayPath(rawFile)
-    const tc = toTestCase(file, result, iteration, label, iterationName)
+    const tc = toTestCase(file, result, iteration, label, iterationName, shared.get(file))
     const cases = suites.get(file)
     if (cases) cases.push(tc)
     else suites.set(file, [tc])

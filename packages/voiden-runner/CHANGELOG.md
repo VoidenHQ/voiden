@@ -6,11 +6,13 @@ its version matches the Voiden desktop app it ships with.
 ## Unreleased
 
 ### Added
-- In a `--data` run, the JUnit report names each test after the row's `name` (or `__name__`) column,
-  for example `GET https://api.test/users (alice)`, instead of `(iteration 6)`. Rows without a name
-  keep `(iteration n)`, and two rows with the same name get ` #2`, ` #3` so none is hidden. A long
-  name is cut to 100 characters and newlines in it become spaces. Runs without `--data` are
-  unchanged.
+- In a data-driven run (`--data`, or a file with its own `data` block), the JUnit report names each
+  test after the row's `name` (or `__name__`) column, for example `GET https://api.test/users (alice)`,
+  instead of `(iteration 6)`. Rows without a name keep `(iteration n)`. When several rows share a name
+  (or long names are cut to the same text) the row number is kept, `(admin, iteration 40)`, so the
+  failing row can be found. A secret that is also in the name is masked as `****`. A long name is cut
+  to 100 characters (a joined emoji counts as one) and newlines in it become spaces. Runs with no
+  data are unchanged, but test names in data runs change, so CI history keyed on the old names starts over.
 
 ### Fixed
 - Reports now show which request is which when a file has several requests with the same method

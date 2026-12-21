@@ -776,9 +776,12 @@ voiden-runner run ./tests/ --junit ./results/
 ```
 
 The report has one `<testsuite>` per `.void` file and one `<testcase>` per
-request (`name` is `METHOD url`, plus the row's `name` in a [`--data`](#data-driven-runs) run:
-`GET https://api.test/users (alice)`, or `(iteration n)` for a row without a name;
-`classname` is the file, relative to the working directory). When the request sits in a
+request (`name` is `METHOD url`, plus the row's `name` in a [data-driven run](#data-driven-runs)
+(`--data`, or a file with its own `data` block): `GET https://api.test/users (alice)`, or
+`(iteration n)` for a row without a name. When several rows of a file have the same name, the
+row number is kept too, `(admin, iteration 40)`, so you can tell which row failed. A secret that
+is also in the row's name is masked as `****`. `classname` is the file, relative to the
+working directory). When the request sits in a
 section with a label (a request separator), the label comes first: `Login - GET https://api.test/ok`.
 Each test case is exactly one of:
 
