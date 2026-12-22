@@ -508,18 +508,26 @@ ipcMain.handle("env:setActive", async (event:IpcMainInvokeEvent, envPath) => {
   await saveState(appState);
 });
 
+/** An environment picked by name; profile "default" means no profile. */
+export interface NamedEnvironment {
+  name: string;
+  profile: string;
+}
+
 /**
  * Resolve the selected environment and ancestor .env files for one request.
  * @param projectPath Workspace root.
  * @param requestFilePath Absolute path to a saved request, when available.
  * @param event IPC event used to read the correct window's selected environment.
+ * @param environment Environment to use instead of the selected one.
  * @returns Variables for this request.
  * @example await getRequestEnvironment(projectPath, requestFilePath, event)
  */
-export async function getRequestEnvironment(projectPath: string, requestFilePath?: string, event?: IpcMainInvokeEvent): Promise<Record<string, string>> {
+export async function getRequestEnvironment(projectPath: string, requestFilePath?: string, event?: IpcMainInvokeEvent, environment?: NamedEnvironment): Promise<Record<string, string>> {
   const appState = getAppState(event);
-  const activeEnvPath = appState.directories[projectPath]?.activeEnv;
-  const activeProfile = appState.directories[projectPath]?.activeProfile || null;
+  const activeEnvPath = environment ? environment.name : appState.directories[projectPath]?.activeEnv;
+  const selectedProfile = environment ? environment.profile : appState.directories[projectPath]?.activeProfile;
+  const activeProfile = selectedProfile && selectedProfile !== "default" ? selectedProfile : null;
   let env: Record<string, string> = {};
   if (activeEnvPath) {
     const { data } = await resolveEnvironmentData(projectPath, activeProfile, activeEnvPath);
@@ -529,62 +537,37 @@ export async function getRequestEnvironment(projectPath: string, requestFilePath
 }
 
 /**
- * Replace {{VARIABLE}} patterns using the executing file's environment.
- * @param text Request text containing variable references.
- * @param projectPath Workspace root.
- * @param requestFilePath Absolute path to a saved request, when available.
- * @param event IPC event used to read the correct window's selected environment.
- * @returns Text with available variables substituted.
- * @example await replaceVariablesSecure("{{HOST}}", projectPath, requestFilePath)
+ * Replace `{{VARIABLE}}` and `{{process.xxx}}` references against resolved maps.
+ *
+ * @param text Input string containing template references.
+ * @param options Resolved environment, runtime process variables, and plugin provider values.
+ * @returns Text with known variable references substituted (`$faker.*` left untouched).
+ * @example substituteVariablesInText("{{BASE}}/{{process.id}}", { env: { BASE: "https://api" }, processVars: { id: 42 } })
  */
-export async function replaceVariablesSecure(text: string, projectPath: string, requestFilePath?: string, event?: IpcMainInvokeEvent): Promise<string> {
+export function substituteVariablesInText(
+  text: string,
+  options: {
+    env?: Record<string, string>;
+    processVars?: Record<string, any>;
+    providerValues?: Map<string, string>;
+  },
+): string {
+  const { env = {}, processVars = {}, providerValues } = options;
 
-  const appState = getAppState(event);
-  const activeEnvPath = appState.directories[projectPath]?.activeEnv;
-  const env = await getRequestEnvironment(projectPath, requestFilePath, event);
-
-  // Load process/runtime variables from .voiden/.process.env.json (env-scoped)
-  let processVars: Record<string, any> = {};
-  try {
-    const processEnvPath = path.join(projectPath, '.voiden', '.process.env.json');
-    const data = await fs.readFile(processEnvPath, 'utf-8');
-    const raw = JSON.parse(data) || {};
-    // Detect old flat format (any root value is not a plain object)
-    const isOldFlat = Object.values(raw).some(
-      (v: any) => typeof v !== 'object' || v === null || Array.isArray(v)
-    );
-    if (isOldFlat) {
-      processVars = raw;
-    } else {
-      // New env-scoped format: merge __global__ + active env
-      const globalVars: Record<string, any> = raw['__global__'] ?? {};
-      const envVars: Record<string, any> = activeEnvPath ? (raw[activeEnvPath] ?? {}) : {};
-      processVars = { ...globalVars, ...envVars };
-    }
-  } catch { /* file may not exist */ }
-
-  // Plugin-provided namespaces, e.g. {{vault.api_token}} — see variableProviders.ts
-  const providerValues = await resolveProviderVariables(text, {
-    projectPath,
-    activeEnv: activeEnvPath ?? null,
-    env,
-  });
-
-  // Replace {{VAR_NAME}} and {{process.xxx}} patterns
-  const result = text.replace(/\{\{([^}]+)\}\}/g, (match, varName) => {
+  return text.replace(/\{\{([^}]+)\}\}/g, (match, varName) => {
     const trimmedVarName = varName.trim();
 
     // Skip faker variables - they should already be replaced by Stage 5 faker hook
-    if (trimmedVarName.startsWith('$faker.')) {
+    if (trimmedVarName.startsWith("$faker.")) {
       return match;
     }
 
     // Handle {{process.xxx}} — resolve from runtime variables
-    if (trimmedVarName.startsWith('process.')) {
-      const processKey = trimmedVarName.slice('process.'.length).trim();
+    if (trimmedVarName.startsWith("process.")) {
+      const processKey = trimmedVarName.slice("process.".length).trim();
       const value = processVars[processKey];
       if (value !== undefined && value !== null) {
-        return typeof value === 'object' ? JSON.stringify(value) : String(value);
+        return typeof value === "object" ? JSON.stringify(value) : String(value);
       }
       return match;
     }
@@ -595,26 +578,80 @@ export async function replaceVariablesSecure(text: string, projectPath: string, 
       return value;
     }
 
-    const providerValue = providerValues.get(trimmedVarName);
+    const providerValue = providerValues?.get(trimmedVarName);
     if (providerValue !== undefined) {
       return providerValue;
     }
 
     return match; // Keep original if not found
   });
+}
 
-  return result;
+/**
+ * Replace {{VARIABLE}} patterns using the executing file's environment.
+ * @param text Request text containing variable references.
+ * @param projectPath Workspace root.
+ * @param requestFilePath Absolute path to a saved request, when available.
+ * @param event IPC event used to read the correct window's selected environment.
+ * @param processVarsOverlay Optional in-flight runtime variables overriding persisted `.process.env.json`.
+ * @param environment Environment to use instead of the selected one.
+ * @returns Text with available variables substituted.
+ * @example await replaceVariablesSecure("{{HOST}}", projectPath, requestFilePath)
+ */
+export async function replaceVariablesSecure(
+  text: string,
+  projectPath: string,
+  requestFilePath?: string,
+  event?: IpcMainInvokeEvent,
+  processVarsOverlay?: Record<string, any>,
+  environment?: NamedEnvironment,
+): Promise<string> {
+
+  const appState = getAppState(event);
+  const activeEnvPath = environment ? environment.name : appState.directories[projectPath]?.activeEnv;
+  const env = await getRequestEnvironment(projectPath, requestFilePath, event, environment);
+
+  // Load process/runtime variables from .voiden/.process.env.json (env-scoped)
+  let processVars: Record<string, any> = {};
+  try {
+    const processEnvPath = path.join(projectPath, '.voiden', '.process.env.json');
+    const data = await fs.readFile(processEnvPath, 'utf-8');
+    const raw = JSON.parse(data) || {};
+    // Top-level values that aren't environments: the old flat format, or ones
+    // a script left next to the scoped values. Scoped values win over them.
+    const unscoped = Object.fromEntries(
+      Object.entries(raw).filter(([, v]) => typeof v !== 'object' || v === null || Array.isArray(v)),
+    );
+    const globalVars: Record<string, any> = raw['__global__'] ?? {};
+    const envVars: Record<string, any> = activeEnvPath ? (raw[activeEnvPath] ?? {}) : {};
+    processVars = { ...unscoped, ...globalVars, ...envVars };
+  } catch { /* file may not exist */ }
+
+  if (processVarsOverlay) {
+    for (const [k, v] of Object.entries(processVarsOverlay)) {
+      if (v !== undefined) processVars[k] = v;
+    }
+  }
+
+  // Plugin-provided namespaces, e.g. {{vault.api_token}} — see variableProviders.ts
+  const providerValues = await resolveProviderVariables(text, {
+    projectPath,
+    activeEnv: activeEnvPath ?? null,
+    env,
+  });
+
+  return substituteVariablesInText(text, { env, processVars, providerValues });
 }
 
 /**
  * IPC handler for variable replacement in Electron's main process.
  */
-ipcMain.handle("env:replaceVariables", async (event, text: string, requestFilePath?: string) => {
+ipcMain.handle("env:replaceVariables", async (event, text: string, requestFilePath?: string, environment?: NamedEnvironment) => {
   const activeProject = await getActiveProject(event);
   if (!activeProject) {
     return text;
   }
-  return replaceVariablesSecure(text, activeProject, requestFilePath, event);
+  return replaceVariablesSecure(text, activeProject, requestFilePath, event, undefined, environment);
 });
 
 ipcMain.handle("env:forRequest", async (event: IpcMainInvokeEvent, requestFilePath: string) => {

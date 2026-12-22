@@ -1,17 +1,28 @@
-import { ipcMain, BrowserWindow, protocol } from "electron";
+import { ipcMain, BrowserWindow, dialog, protocol, type IpcMainInvokeEvent } from "electron";
 import { Blob } from "node:buffer";
 import type { Agent, ProxyAgent } from "undici";
 import { request as undiciRequest, WebSocket, fetch, FormData } from "undici";
 import { getSettings } from "../settings";
-import { replaceVariablesSecure } from "../env";
+import { replaceVariablesSecure, substituteVariablesInText } from "../env";
 import { getActiveProject } from "../state";
+import { requestCookieJar } from "../cookies";
 import fs from "fs/promises";
 import path from "path";
 import * as grpc from "@grpc/grpc-js";
 import * as protoLoader from "@grpc/proto-loader";
 import { createClient, Client } from "graphql-ws";
 import { isAbsolute } from "node:path";
-import { executeSecureRequest, resolveClientCertificate, tlsOverride, type SecureRequestAdapter, type ClientCertificateConnectOptions } from "@voiden/executors";
+import {
+  executeSecureRequest,
+  executeScriptRequest,
+  resolveClientCertificate,
+  tlsOverride,
+  type SecureRequestAdapter,
+  type ClientCertificateConnectOptions,
+  type ScriptSendRequestOptions,
+  type ScriptResponse,
+  describeRequestError,
+} from "@voiden/executors";
 import tls from "node:tls";
 import { getDispatcher } from "./dispatcher";
 import { getPluginExecutor } from "../pluginExecutors";
@@ -50,6 +61,8 @@ interface GrpcRegistryEntry {
   secure?: boolean;
   /** mTLS material for the target, resolved from .voiden/certificates.yaml. */
   clientCertificate?: ClientCertificateConnectOptions;
+  /** Set when the request goes through the active proxy. */
+  proxy?: GrpcProxyRoute;
 }
 
 // Global registry for gRPC connections
@@ -102,6 +115,8 @@ const gqlSubscriptionConfigs = new Map<string, { url: string; query: string; var
 // Periodic cleanup for inactive WebSocket connections
 const WS_INACTIVITY_TIMEOUT = 5 * 60 * 1000; // 5 minutes in milliseconds
 const CLEANUP_INTERVAL = 60 * 1000; // Check every minute
+/** When the cleanup first saw each gRPC connection, for ones that have no messages yet. */
+const grpcFirstSeen = new Map<string, number>();
 
 function startWebSocketCleanup() {
   setInterval(() => {
@@ -138,27 +153,36 @@ function startWebSocketCleanup() {
     }
 
     // Also cleanup gRPC connections
+    for (const id of grpcFirstSeen.keys()) {
+      if (!grpcRegistry.has(id)) grpcFirstSeen.delete(id); // closed elsewhere
+    }
     for (const [grpcId, g] of grpcRegistry.entries()) {
       const messages = grpcMessageStore.get(grpcId) || [];
+      // A connection with no messages yet is idle since it was first seen,
+      // not since the epoch — otherwise it is dropped on the first tick.
+      if (!grpcFirstSeen.has(grpcId)) grpcFirstSeen.set(grpcId, now);
       const lastMessageTime = messages.length > 0
         ? Math.max(...messages.map(msg => msg.timestamp))
-        : 0;
+        : grpcFirstSeen.get(grpcId)!;
 
       const inactiveTime = now - lastMessageTime;
       if (inactiveTime > WS_INACTIVITY_TIMEOUT) {
+        const notifyClosed = () => sendToWindow("grpc-stream-end", {
+          grpcId,
+          reason: 'Closed due to inactivity',
+        });
+        // Tell the UI for every call type, so a unary connection doesn't stay "Ready".
         if (g.call && typeof g.call.end === 'function') {
-          g.call.end(() => {
-            sendToWindow("grpc-stream-end", {
-              grpcId,
-              reason: 'Closed due to inactivity',
-            });
-          });
+          g.call.end(notifyClosed);
+        } else {
+          notifyClosed();
         }
 
         try {
-          g.client.close();
+          g.client?.close();
         } catch { }
         grpcRegistry.delete(grpcId);
+        grpcFirstSeen.delete(grpcId);
 
         setTimeout(() => {
           grpcMessageStore.delete(grpcId);
@@ -202,15 +226,27 @@ function createMultipartBlob(bytes: ArrayBuffer | ArrayLike<number>, type?: stri
   });
 }
 
-function applyProxyEnvForGrpc(settings: any, requestUrl: string) {
+/** How one gRPC channel reaches its target through the active proxy. */
+interface GrpcProxyRoute {
+  /** The proxy's host:port: the channel dials it and sends CONNECT. */
+  address: string;
+  options: grpc.ChannelOptions;
+}
+
+/**
+ * The proxy route for a gRPC request, or undefined to connect directly.
+ * Set per channel: writing the proxy (and its password) into process.env
+ * would leak it to every script and terminal the app starts afterwards.
+ */
+function grpcProxyRoute(settings: any, requestUrl: string): GrpcProxyRoute | undefined {
   try {
     const proxyEnabled = settings?.proxy?.enabled === true;
     const activeProxyId = settings?.proxy?.activeProxyId;
-    if (!proxyEnabled || !activeProxyId) return;
+    if (!proxyEnabled || !activeProxyId) return undefined;
 
     const u = new URL(requestUrl);
     const active = settings.proxy.proxies?.find((p: any) => p.id === activeProxyId);
-    if (!active) return;
+    if (!active?.host || !active?.port) return undefined;
 
     // honor excludedDomains
     const hostname = u.hostname;
@@ -221,21 +257,27 @@ function applyProxyEnvForGrpc(settings: any, requestUrl: string) {
       }
       return hostname === pattern;
     });
-    if (excluded) return;
+    if (excluded) return undefined;
 
-    const auth = active.auth && active.username ? `${encodeURIComponent(active.username)}:${encodeURIComponent(active.password || "")}@` : "";
-    const proxyUrl = `http://${auth}${active.host}:${active.port}`;
-
-    // Set envs for grpc-js proxy tunneling (CONNECT)
-    if (u.protocol === "grpcs:") process.env.HTTPS_PROXY = proxyUrl;
-    else process.env.HTTP_PROXY = proxyUrl;
-
-    if (active.excludedDomains?.length) {
-      // Add to NO_PROXY so grpc-js bypasses those hosts
-      const list = active.excludedDomains.join(",");
-      process.env.NO_PROXY = process.env.NO_PROXY ? `${process.env.NO_PROXY},${list}` : list;
+    const port = u.port || (u.protocol === "grpc:" ? "80" : "443");
+    const options: grpc.ChannelOptions = {
+      "grpc.http_connect_target": `dns:${u.hostname}:${port}`,
+      // Don't let grpc-js also apply http_proxy from the environment.
+      "grpc.enable_http_proxy": 0,
+    };
+    if (active.auth && active.username) {
+      options["grpc.http_connect_creds"] = `${active.username}:${active.password || ""}`;
     }
-  } catch { }
+    return { address: `${active.host}:${active.port}`, options };
+  } catch {
+    return undefined;
+  }
+}
+
+/** A gRPC client for target, through the proxy route when there is one. */
+function newGrpcClient(target: string, creds: grpc.ChannelCredentials, options: grpc.ChannelOptions, proxy?: GrpcProxyRoute): grpc.Client {
+  if (!proxy) return new grpc.Client(target, creds, options);
+  return new grpc.Client(proxy.address, creds, { ...options, ...proxy.options });
 }
 
 // Store WebSocket configurations for later creation
@@ -367,14 +409,14 @@ async function handleGrpcConnection(url: string, protocol: string, headers: Reco
     return { status: 0, statusText: "grpc-method-required" };
   }
 
-  applyProxyEnvForGrpc(settings, url);
+  const proxy = grpcProxyRoute(settings, url);
 
   const creds = insecure ? grpc.credentials.createInsecure() : grpc.credentials.createSsl();
   const channelOptions: grpc.ChannelOptions = {
     "grpc.ssl_target_name_override": u.hostname,
     "grpc.default_authority": u.hostname,
   };
-  const client = new grpc.Client(address, creds, channelOptions);
+  const client = newGrpcClient(address, creds, channelOptions, proxy);
 
   const grpcId = makeId();
   grpcRegistry.set(grpcId, { client, method: methodPath, target: address });
@@ -471,6 +513,216 @@ async function handleGrpcConnection(url: string, protocol: string, headers: Reco
       headers: Object.entries(headers || {}).map(([k, v]) => ({ key: k, value: v as string })),
     },
   };
+}
+
+/** Files outside the project the user has allowed a request to upload, this session. */
+const allowedOutsideFiles = new Set<string>();
+const outsideFilePrompts = new Map<string, Promise<boolean>>();
+
+function isInside(root: string, file: string): boolean {
+  const rel = path.relative(root, file);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+/**
+ * A .void file can name any path as a binary or multipart body, so a shared
+ * file could quietly upload ~/.ssh/id_rsa on Send. Files inside the project
+ * are read as before; a file outside it needs the user's OK once per session.
+ * With no window (headless runs) there is nobody to ask, and the read goes ahead.
+ */
+async function confirmOutsideProjectFile(file: string, activeProject: string | undefined, event?: IpcMainInvokeEvent): Promise<void> {
+  let real: string;
+  try {
+    real = await fs.realpath(file);
+  } catch {
+    return; // missing: let the read report it
+  }
+  if (activeProject) {
+    const root = await fs.realpath(activeProject).catch(() => path.resolve(activeProject));
+    if (isInside(root, real)) return;
+  }
+  if (allowedOutsideFiles.has(real)) return;
+
+  const win = (event && BrowserWindow.fromWebContents(event.sender))
+    || BrowserWindow.getFocusedWindow()
+    || BrowserWindow.getAllWindows()[0];
+  if (!win) return;
+
+  let prompt = outsideFilePrompts.get(real);
+  if (!prompt) {
+    prompt = dialog.showMessageBox(win, {
+      type: "warning",
+      buttons: ["Cancel", "Allow"],
+      defaultId: 0,
+      cancelId: 0,
+      message: "Send a file from outside this project?",
+      detail: `This request uploads a file that is outside the open project:\n\n${real}\n\nOnly allow this if you added the file yourself.`,
+    }).then(({ response }) => response === 1)
+      .finally(() => outsideFilePrompts.delete(real));
+    outsideFilePrompts.set(real, prompt);
+  }
+  if (!(await prompt)) {
+    throw new Error(`Blocked: ${real} is outside the project and was not allowed.`);
+  }
+  allowedOutsideFiles.add(real);
+}
+
+function createProjectFileReader(activeProject?: string, event?: IpcMainInvokeEvent): (filePath: string) => Promise<Buffer> {
+  const read = async (file: string) => {
+    await confirmOutsideProjectFile(file, activeProject, event);
+    return fs.readFile(file);
+  };
+  return async (filePath: string) => {
+    // Determine whether the stored path is genuinely absolute.
+    // On Windows, /foo/bar is "root-relative" (path.isAbsolute returns true) but should be
+    // treated as project-relative — only a drive letter (C:/) or UNC (//server) is truly absolute.
+    // On Mac/Linux, path.isAbsolute('/foo') is true, but legacy .void files stored project-relative
+    // paths with a leading slash (e.g. "/subfolder/file.png" instead of "subfolder/file.png").
+    const isGenuinelyAbsolute = process.platform === 'win32'
+      ? /^([A-Za-z]:[/\\]|[/\\]{2})/.test(filePath)
+      : path.isAbsolute(filePath);
+
+    if (activeProject && !isGenuinelyAbsolute) {
+      // Clearly relative — resolve against the project directory.
+      return read(path.join(activeProject, filePath));
+    }
+
+    // Absolute path: use as-is. But fall back to project-relative on ENOENT so that
+    // legacy .void files with a spurious leading "/" still work on all platforms.
+    try {
+      return await read(filePath);
+    } catch (err: any) {
+      if (err?.code === 'ENOENT' && activeProject) {
+        return read(path.join(activeProject, filePath));
+      }
+      throw err;
+    }
+  };
+}
+
+function createElectronSecureAdapter(params: {
+  activeProject?: string;
+  requestFilePath?: string;
+  event?: IpcMainInvokeEvent;
+  settings: any;
+  followRedirects: boolean;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  variablesOverlay?: Record<string, any>;
+  /** The project's cookie jar; omit to send and store no cookies. */
+  cookieJar?: SecureRequestAdapter['cookieJar'];
+}): {
+  adapter: SecureRequestAdapter;
+  resolveClientCertificateForUrl: (url: string, choice?: string) => ReturnType<typeof resolveClientCertificate>;
+} {
+  const {
+    activeProject,
+    requestFilePath,
+    event,
+    settings,
+    followRedirects,
+    timeoutMs,
+    signal,
+    variablesOverlay,
+    cookieJar,
+  } = params;
+
+  const replaceVar = activeProject
+    ? (text: string) =>
+        replaceVariablesSecure(text, activeProject, requestFilePath, event, variablesOverlay)
+    : (text: string) =>
+        Promise.resolve(
+          variablesOverlay
+            ? substituteVariablesInText(text, { processVars: variablesOverlay })
+            : text,
+        );
+
+  // mTLS: pick a profile from .voiden/certificates.yaml. Key material stays in this process.
+  const resolveClientCertificateForUrl = (url: string, choice?: string) =>
+    resolveClientCertificate({ url, choice, projectRoot: activeProject || undefined, replaceVar });
+
+  const adapter: SecureRequestAdapter = {
+    replaceVar,
+    readFile: createProjectFileReader(activeProject, event),
+    getDispatcher: (url: string, clientCertificate, options) =>
+      getDispatcher(settings, url, clientCertificate, options),
+    resolveClientCertificate: resolveClientCertificateForUrl,
+    followRedirects,
+    timeoutMs,
+    signal,
+    cookieJar,
+    isElectron: true,
+  };
+
+  return { adapter, resolveClientCertificateForUrl };
+}
+
+/** Parameters accepted by {@link sendScriptRequestFromMain}. */
+export interface ScriptMainRequestParams {
+  /** Target URL string or request options from `voiden.sendRequest()`. */
+  request: string | ScriptSendRequestOptions;
+  /** Electron IPC event from the initiating renderer (scopes project and active environment). */
+  event?: IpcMainInvokeEvent;
+  /** Optional explicit project root (falls back to `getActiveProject(event)`). */
+  projectPath?: string;
+  /** Optional `.void` file path (for folder-level `.env` resolution). */
+  requestFilePath?: string;
+  /** Optional in-flight runtime variables set earlier in the same script (`voiden.variables.set()`). */
+  variablesOverlay?: Record<string, any>;
+  /** Optional abort signal to cancel the sub-request. */
+  signal?: AbortSignal;
+  /**
+   * Whether the sub-request uses the project's cookie jar: sends its stored cookies and saves the
+   * `Set-Cookie` of the responses. On by default (when the jar is on for the project); pass `false`
+   * when the calling request has `cookie_jar: false`.
+   */
+  cookieJar?: boolean;
+}
+
+/**
+ * Execute an HTTP/HTTPS sub-request in the Electron main process on behalf of a script
+ * (for example `voiden.sendRequest()` via the scripting plugin host), honoring active
+ * environment, folder `.env`, runtime/in-flight variables, proxy settings, TLS verification,
+ * client certificates, and configured request timeouts.
+ *
+ * @param params Request options and Electron execution context.
+ * @returns Normalized `ScriptResponse` matching `voiden.response` plus `ok`.
+ * @example
+ * const res = await sendScriptRequestFromMain({
+ *   request: { url: '{{BASE_URL}}/auth/token', method: 'POST' },
+ *   event,
+ * });
+ */
+export async function sendScriptRequestFromMain(
+  params: ScriptMainRequestParams,
+): Promise<ScriptResponse> {
+  const settings = getSettings();
+  const activeProject = params.projectPath ?? await getActiveProject(params.event);
+
+  const reqObj = typeof params.request === 'object' && params.request !== null ? params.request : undefined;
+  const followRedirects = typeof reqObj?.followRedirects === 'boolean'
+    ? reqObj.followRedirects
+    : settings?.requests?.follow_redirects ?? true;
+
+  const settingsTimeoutSec = settings?.requests?.timeout ?? 300;
+  const defaultTimeoutMs = settingsTimeoutSec > 0 ? settingsTimeoutSec * 1000 : 0;
+  const timeoutMs = typeof reqObj?.timeout === 'number'
+    ? (reqObj.timeout > 0 ? reqObj.timeout : 0)
+    : defaultTimeoutMs;
+
+  const { adapter } = createElectronSecureAdapter({
+    activeProject: activeProject || undefined,
+    requestFilePath: params.requestFilePath,
+    event: params.event,
+    settings,
+    followRedirects,
+    timeoutMs,
+    signal: params.signal,
+    variablesOverlay: params.variablesOverlay,
+    cookieJar: params.cookieJar === false || !params.event ? undefined : await requestCookieJar(params.event),
+  });
+
+  return executeScriptRequest(params.request, adapter, params.requestFilePath);
 }
 
 export function registerRequestIpcHandler() {
@@ -606,49 +858,14 @@ export function registerRequestIpcHandler() {
       ? requestState.metadata.follow_redirects
       : settings?.requests?.follow_redirects ?? true;
 
-    const replaceVar = activeProject
-      ? (text: string) => replaceVariablesSecure(text, activeProject, requestState.metadata?.requestFilePath, _event)
-      : (text: string) => Promise.resolve(text);
-
-    // mTLS: pick a profile from .voiden/certificates.yaml. Key material stays in this process.
-    const clientCertificateFor = (url: string, choice?: string) =>
-      resolveClientCertificate({ url, choice, projectRoot: activeProject || undefined, replaceVar });
-
-    const adapter: SecureRequestAdapter = {
-      replaceVar,
-
-      readFile: async (filePath: string) => {
-        // Determine whether the stored path is genuinely absolute.
-        // On Windows, /foo/bar is "root-relative" (path.isAbsolute returns true) but should be
-        // treated as project-relative — only a drive letter (C:/) or UNC (//server) is truly absolute.
-        // On Mac/Linux, path.isAbsolute('/foo') is true, but legacy .void files stored project-relative
-        // paths with a leading slash (e.g. "/subfolder/file.png" instead of "subfolder/file.png").
-        const isGenuinelyAbsolute = process.platform === 'win32'
-          ? /^([A-Za-z]:[/\\]|[/\\]{2})/.test(filePath)
-          : path.isAbsolute(filePath);
-
-        if (activeProject && !isGenuinelyAbsolute) {
-          // Clearly relative — resolve against the project directory.
-          return fs.readFile(path.join(activeProject, filePath));
-        }
-
-        // Absolute path: use as-is. But fall back to project-relative on ENOENT so that
-        // legacy .void files with a spurious leading "/" still work on all platforms.
-        try {
-          return await fs.readFile(filePath);
-        } catch (err: any) {
-          if (err?.code === 'ENOENT' && activeProject) {
-            return fs.readFile(path.join(activeProject, filePath));
-          }
-          throw err;
-        }
-      },
-
-      getDispatcher: (url: string, clientCertificate, options) => getDispatcher(settings, url, clientCertificate, options),
-      resolveClientCertificate: clientCertificateFor,
+    const { adapter, resolveClientCertificateForUrl: clientCertificateFor } = createElectronSecureAdapter({
+      activeProject: activeProject || undefined,
+      requestFilePath: requestState.metadata?.requestFilePath,
+      event: _event,
+      settings,
       followRedirects,
-      isElectron: true,
-    };
+      cookieJar: await requestCookieJar(_event),
+    });
 
     try {
       const result = await executeSecureRequest(requestState, adapter);
@@ -741,9 +958,7 @@ export function registerRequestIpcHandler() {
       // Node's fetch() wraps TLS/connection failures in a generic TypeError("fetch failed")
       // and puts the actual reason (e.g. "self-signed certificate", ERR_TLS_CERT_ALTNAME_INVALID)
       // on error.cause — surface it, or users just see "fetch failed" with no clue it's a cert issue.
-      const errorMessage = error?.cause?.message
-        ? `${error.message}: ${error.cause.message}`
-        : (error?.message || "Request failed");
+      const errorMessage = describeRequestError(error);
       const protocolType: string = requestState.protocolType || "";
 
       if (protocolType.toLowerCase() === "graphql") {
@@ -1386,7 +1601,7 @@ export function registerRequestIpcHandler() {
         "grpc.default_authority": host,
       };
 
-      const client = new grpc.Client(target, creds, channelOptions);
+      const client = newGrpcClient(target, creds, channelOptions, entry.proxy);
 
       await new Promise<void>((resolve, reject) => {
         const deadline = Date.now() + 10000;
@@ -1543,13 +1758,18 @@ export function registerRequestIpcHandler() {
             "grpc.default_authority": host,
           };
 
-          const uclient = new grpc.Client(target, creds, channelOptions);
-
-          await new Promise<void>((resolve, reject) => {
-            const deadline = Date.now() + 10000;
-            uclient.waitForReady(deadline, (err) => err ? reject(err) : resolve());
-          });
-          return await handleUnaryCall(grpcId, uclient, protoFilePath, packageName, service, method, parsedPayload, metadata);
+          // A new channel per Send: close it when the call is done, or a failed
+          // connect keeps retrying in the background until the app quits.
+          const uclient = newGrpcClient(target, creds, channelOptions, entry.proxy);
+          try {
+            await new Promise<void>((resolve, reject) => {
+              const deadline = Date.now() + 10000;
+              uclient.waitForReady(deadline, (err) => err ? reject(err) : resolve());
+            });
+            return await handleUnaryCall(grpcId, uclient, protoFilePath, packageName, service, method, parsedPayload, metadata);
+          } finally {
+            uclient.close();
+          }
 
         case 'server_streaming':
           return await handleServerStreamingCall(grpcId, client, protoFilePath, packageName, service, method, parsedPayload, metadata, entry);
@@ -2048,8 +2268,7 @@ async function handleGrpcRequest(
     const insecure = u.protocol === "grpc:";
     const defaultPort = insecure ? 80 : 443;
     const address = `${u.hostname}:${u.port || defaultPort}`;
-    // Apply proxy settings
-    applyProxyEnvForGrpc(settings, url);
+    const proxy = grpcProxyRoute(settings, url);
 
     // Convert metadata object to grpc.Metadata
     const grpcMetadata = new grpc.Metadata();
@@ -2119,6 +2338,7 @@ async function handleGrpcRequest(
       metadata: grpcMetadata,
       secure: !insecure,
       clientCertificate,
+      proxy,
     });
 
     // Return connection info without actually connecting

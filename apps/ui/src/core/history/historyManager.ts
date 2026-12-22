@@ -1,3 +1,4 @@
+import { nameValuesInOldEntries } from './oldEntries';
 import { FileAttachmentMeta, HistoryEntry, HistoryEntryWithFile, HistoryFile } from './types';
 
 export interface AttachmentChange {
@@ -40,7 +41,8 @@ export async function checkAttachmentChanges(entry: HistoryEntry): Promise<Attac
     .map((r) => r.value);
 }
 
-const HISTORY_VERSION = '1.0.0';
+/** From 1.1.0 on, entries hold variable names instead of values. Files of an older version are updated when read. */
+const HISTORY_VERSION = '1.1.0';
 
 /**
  * Deterministic short hash of a string (FNV-1a, 32-bit), hex-encoded.
@@ -146,8 +148,29 @@ async function ensureHistoryDir(projectPath: string): Promise<void> {
   } catch {}
 }
 
+/** Entries within the retention period, with variable names in them. `changed` means the file needs saving. */
+async function loadEntries(parsed: HistoryFile, filePath: string, retentionDays?: number) {
+  const kept = pruneEntriesByRetention(parsed.entries ?? [], retentionDays);
+  let history: HistoryFile = { version: parsed.version ?? '1.0.0', filePath, entries: kept };
+  let changed = (parsed.entries?.length ?? 0) !== kept.length;
+  if (history.version !== HISTORY_VERSION) {
+    try {
+      history = { version: HISTORY_VERSION, filePath, entries: await nameValuesInOldEntries(kept, filePath) };
+      changed = true;
+    } catch (e) {
+      console.warn('[history] Could not update older entries, will try again:', e);
+    }
+  }
+  return { history, changed };
+}
+
 /** Read history file for a given .void file path and optionally prune by retention days */
-export async function readHistory(projectPath: string, filePath: string, retentionDays?: number): Promise<HistoryFile> {
+export function readHistory(projectPath: string, filePath: string, retentionDays?: number): Promise<HistoryFile> {
+  return withWriteLock(`${projectPath}::${getHistoryFileName(filePath)}`, () => loadHistory(projectPath, filePath, retentionDays));
+}
+
+/** readHistory for callers that already hold the file's write lock. */
+async function loadHistory(projectPath: string, filePath: string, retentionDays?: number): Promise<HistoryFile> {
   const fileName = getHistoryFileName(filePath);
   try {
     const historyPath = await electronAny()?.utils?.pathJoin(
@@ -189,18 +212,13 @@ export async function readHistory(projectPath: string, filePath: string, retenti
 
       if (content) {
         const parsed = JSON.parse(content) as HistoryFile;
-        const prunedEntries = pruneEntriesByRetention(parsed.entries ?? [], retentionDays);
-        const history: HistoryFile = {
-          version: parsed.version ?? HISTORY_VERSION,
-          filePath: parsed.filePath ?? filePath,
-          entries: prunedEntries,
-        };
+        const { history, changed } = await loadEntries(parsed, parsed.filePath ?? filePath, retentionDays);
 
-        // Persist under the new name if pruning removed entries, or if this
+        // Persist under the new name if the entries changed, or if this
         // was just migrated from the legacy file — either way, from this
         // point on the new-named file is authoritative and the legacy
         // fallback path is not consulted again for this file.
-        if (migratedFromLegacy || (parsed.entries?.length ?? 0) !== prunedEntries.length) {
+        if (migratedFromLegacy || changed) {
           await electronAny()?.files?.write(historyPath, JSON.stringify(history, null, 2));
         }
 
@@ -221,7 +239,7 @@ export function appendToHistory(
   const lockKey = `${projectPath}::${getHistoryFileName(filePath)}`;
   return withWriteLock(lockKey, async () => {
     await ensureHistoryDir(projectPath);
-    const history = await readHistory(projectPath, filePath, retentionDays);
+    const history = await loadHistory(projectPath, filePath, retentionDays);
 
     history.entries.unshift(entry);
     history.entries = pruneEntriesByRetention(history.entries, retentionDays);
@@ -272,28 +290,23 @@ export async function readAllHistory(projectPath: string, retentionDays?: number
     const allEntries: HistoryEntryWithFile[] = [];
 
     await Promise.all(
-      jsonFiles.map(async (fileName: string) => {
+      jsonFiles.map((fileName: string) => withWriteLock(`${projectPath}::${fileName}`, async () => {
         try {
           const filePath = await electronAny()?.utils?.pathJoin(historyDirPath, fileName);
           if (!filePath) return;
           const content = await electronAny()?.files?.read(filePath);
           if (!content) return;
           const parsed = JSON.parse(content) as HistoryFile;
-          const entries = pruneEntriesByRetention(parsed.entries ?? [], retentionDays);
+          const { history, changed } = await loadEntries(parsed, parsed.filePath ?? '', retentionDays);
 
-          // Persist if pruning removed stale entries (same as readHistory does)
-          if ((parsed.entries?.length ?? 0) !== entries.length) {
-            const pruned: HistoryFile = {
-              version: parsed.version ?? HISTORY_VERSION,
-              filePath: parsed.filePath ?? '',
-              entries,
-            };
-            await electronAny()?.files?.write(filePath, JSON.stringify(pruned, null, 2));
+          // Persist if entries changed (same as readHistory does)
+          if (changed) {
+            await electronAny()?.files?.write(filePath, JSON.stringify(history, null, 2));
           }
 
-          entries.forEach((e) => allEntries.push({ ...e, filePath: parsed.filePath ?? '' }));
+          history.entries.forEach((e) => allEntries.push({ ...e, filePath: parsed.filePath ?? '' }));
         } catch { /* skip corrupt files */ }
-      }),
+      })),
     );
 
     return allEntries.sort((a, b) => b.timestamp - a.timestamp);
@@ -331,10 +344,11 @@ export async function removeEntriesFromHistory(
   filePathToIds: Map<string, string[]>,
 ): Promise<void> {
   await Promise.all(
-    Array.from(filePathToIds.entries()).map(async ([voidFilePath, idsToRemove]) => {
+    Array.from(filePathToIds.entries()).map(([voidFilePath, idsToRemove]) =>
+      withWriteLock(`${projectPath}::${getHistoryFileName(voidFilePath)}`, async () => {
       try {
         const idSet = new Set(idsToRemove);
-        const history = await readHistory(projectPath, voidFilePath);
+        const history = await loadHistory(projectPath, voidFilePath);
         history.entries = history.entries.filter((e) => !idSet.has(e.id));
         const historyPath = await electronAny()?.utils?.pathJoin(
           projectPath,
@@ -346,7 +360,7 @@ export async function removeEntriesFromHistory(
           await electronAny()?.files?.write(historyPath, JSON.stringify(history, null, 2));
         }
       } catch { }
-    }),
+    })),
   );
 }
 

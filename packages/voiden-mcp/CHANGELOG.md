@@ -3,6 +3,29 @@
 All notable changes to `@voiden/mcp` are documented here. This package is
 versioned and released independently of the Voiden desktop app.
 
+## v1.0.0 - 2026-12-22
+
+### Added
+- Serves tools on the stateless 2026-07-28 MCP spec. Clients on the older spec still connect (#696).
+
+### Fixed
+- The server tells MCP clients its real version instead of `0.1.0`.
+
+### Changed
+- Uses `@voiden/runner` 2.5.1: tools get `voiden.iteration` in data runs, `{{...}}` variables in
+  assertions, secret masking in saved results, and plugin warnings on stderr instead of in tool output.
+
+## v1.0.0-beta - 2026-12-15
+
+### Security
+- `--oauth`: the auto-approve page escapes the client's redirect URI, so a crafted URI can no
+  longer run its own script in that page.
+
+### Changed
+- Uses `@voiden/runner` 2.5.1-beta.1: tools now get the cookie jar, data blocks, the new script
+  APIs (`voiden.sendRequest()`, `headers.remove()`, `variables.unset/clear()`), client
+  certificates, and assertions deciding pass/fail.
+
 ## v0.0.19 - 2026-09-28
 
 ### Fixed

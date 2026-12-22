@@ -70,7 +70,7 @@ tool is excluded with `unresolved-env-variable` (see below). Runtime variables
 (`{{process.token}}`) and dynamic values (`{{$faker.string.uuid()}}`) aren't part of that check —
 they only exist once the request runs. The hosted server starts with no runtime variables (it
 doesn't load the app's saved ones), so a `{{process.*}}` value resolves only if an earlier request
-in the same server session captured it; for a secret like an API token, use an environment variable
+by the same client captured it (see [where captured values live](./mcp-tool-publish-guide.md)); for a secret like an API token, use an environment variable
 instead.
 
 ---

@@ -12,7 +12,7 @@
 
 import { existsSync, readdirSync, readFileSync } from 'fs'
 import { join, resolve, extname } from 'path'
-import { parseYamlEnv, listYamlEnvironmentNames, mergeYamlEnvTrees, findEnvironmentByPath, loadEnvFile } from './envFile.js'
+import { parseYamlEnv, listYamlEnvironmentNames, mergeYamlEnvTrees, findEnvironmentByPath, loadEnvFile, stripMatchingQuotes } from './envFile.js'
 import YAML from 'yaml'
 
 const VOIDEN_DIR = '.voiden'
@@ -260,7 +260,7 @@ function parseDotEnvLoose(content: string): Record<string, string> {
     if (eq === -1) continue
     const key = line.slice(0, eq).trim()
     if (!key) continue
-    env[key] = line.slice(eq + 1).trim().replace(/^["']|["']$/g, '')
+    env[key] = stripMatchingQuotes(line.slice(eq + 1).trim())
   }
   return env
 }

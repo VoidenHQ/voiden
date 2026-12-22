@@ -5,6 +5,7 @@ import { CodeEditor } from "@/core/editors/code/CodeEditor";
 import { ExtensionDetails } from "@/core/extensions/components/ExtensionDetails";
 import { VoidenEditor } from "@/core/editors/voiden/VoidenEditor";
 import { SettingsContent } from "@/core/settings/components/SettingsContent";
+import { CookieJarScreen } from "@/core/cookies/CookieJarScreen";
 import { usePluginStore, useEditorEnhancementStore } from "@/plugins";
 import { TerminalManager } from "@/core/terminal/components/TerminalManager";
 import StartScreen from "@/core/screens/StartScreen";
@@ -240,13 +241,15 @@ const RunAllButton = () => {
 
   if (!editor) return null;
 
-  // Check if document has multiple sections
+  // Check if document has multiple sections, or a data block (every request runs once per row)
   let hasMultipleSections = false;
+  let hasDataBlock = false;
   editor.state.doc.forEach((child: any) => {
     if (child.type.name === "request-separator") hasMultipleSections = true;
+    if (child.type.name === "data" && child.attrs?.source) hasDataBlock = true;
   });
 
-  if (!hasMultipleSections) return null;
+  if (!hasMultipleSections && !hasDataBlock) return null;
 
   return (
     <button
@@ -933,6 +936,7 @@ const PanelContentInner = ({ panelId }: { panelId: string }) => {
                     tabId={docTab.tabId}
                     content={docTab.content ?? ""}
                     source={docTab.source}
+                    variablesFrom={docTab.variablesFrom}
                     panelId={panelId}
                     hasSearch
                     isActive={docTab.tabId === panelActiveTabId}
@@ -1079,6 +1083,15 @@ const PanelContentInner = ({ panelId }: { panelId: string }) => {
       }
     });
     return <EnvironmentEditor tabId={tabContent.tabId} />;
+  }
+
+  if (tabContent.type === "cookieJar") {
+    editorActions.forEach((action) => {
+      if (action && action.predicate) {
+        action.predicate({ title: '' });
+      }
+    });
+    return <CookieJarScreen />;
   }
 
   if (tabContent.type === "extensionDetails") {

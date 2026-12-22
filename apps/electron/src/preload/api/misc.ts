@@ -33,6 +33,15 @@ export const pathApi = {
     ipcRenderer.invoke("path:findProjectRoot", filePath),
 };
 
+export const dataBlockApi = {
+  /**
+   * Reads a data block's file (.csv, .json, .yaml) with the runner's parser.
+   * `source` is relative to the project that owns `voidFilePath`; `offset` and `limit` pick the rows returned.
+   */
+  load: (voidFilePath: string | undefined, source: string, limit?: number, offset?: number) =>
+    ipcRenderer.invoke("data-block:load", voidFilePath, source, limit, offset),
+};
+
 export const clientCertificatesApi = {
   /** Profiles in the active project's .voiden/certificates.yaml. */
   list: () => ipcRenderer.invoke("client-certificates:list"),
@@ -229,10 +238,11 @@ export const envApi = {
    * Securely replace {{VARIABLE}} patterns in text.
    * Variables are replaced in Electron main process - UI never sees actual values.
    * @param text - Text containing {{VARIABLE}} patterns
+   * @param environment - Use this environment instead of the active one
    * @returns Text with variables replaced
    */
-  replaceVariables: (text: string, requestFilePath?: string) =>
-    ipcRenderer.invoke("env:replaceVariables", text, requestFilePath),
+  replaceVariables: (text: string, requestFilePath?: string, environment?: { name: string; profile: string }) =>
+    ipcRenderer.invoke("env:replaceVariables", text, requestFilePath, environment),
   forRequest: (requestFilePath: string) =>
     ipcRenderer.invoke("env:forRequest", requestFilePath) as Promise<Record<string, string>>,
   /**
@@ -288,6 +298,14 @@ export const envApi = {
     ipcRenderer.invoke("env:deleteProfile", profile),
   renameProfile: (oldName: string, newName: string) =>
     ipcRenderer.invoke("env:renameProfile", { oldName, newName }),
+};
+
+export const cookiesApi = {
+  state: () => ipcRenderer.invoke("cookies:state"),
+  list: () => ipcRenderer.invoke("cookies:list"),
+  apply: (operations: unknown[], url?: string) => ipcRenderer.invoke("cookies:apply", operations, url),
+  edit: (operations: unknown[]) => ipcRenderer.invoke("cookies:edit", operations),
+  setEnabled: (enabled: boolean) => ipcRenderer.invoke("cookies:setEnabled", enabled),
 };
 
 export const requestApi = {

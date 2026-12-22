@@ -392,6 +392,7 @@ const VoidenEditorInner = ({
   tabId,
   content,
   source,
+  variablesFrom,
   panelId,
   hasSearch,
   isActive = true,
@@ -399,6 +400,8 @@ const VoidenEditorInner = ({
   tabId: string;
   content: string;
   source: string;
+  /** For an unsaved tab: the file whose folder .env values its variables use. */
+  variablesFrom?: string;
   panelId: string;
   hasSearch: boolean;
   isActive?: boolean;
@@ -412,9 +415,10 @@ const VoidenEditorInner = ({
   const clearUnsaved = useEditorStore((state) => state.clearUnsaved);
   const setScrollPosition = useEditorStore((state) => state.setScrollPosition);
   const getScrollPosition = useEditorStore((state) => state.getScrollPosition);
-  const { finalExtensions, memoizedSchema } = useVoidenExtensionsAndSchema(source);
+  const variablesFile = source || variablesFrom;
+  const { finalExtensions, memoizedSchema } = useVoidenExtensionsAndSchema(variablesFile);
   const { data: envData } = useEnvironments();
-  const activeEnvData = useFileEnvironment(source);
+  const activeEnvData = useFileEnvironment(variablesFile);
   const { data: voidVariableData } = useVoidVariableData();
   const activeEnvKey = envData?.activeEnv ?? "default";
   const extensionsKey = useMemo(() => finalExtensions.map((ext) => ext.name).join(","), [finalExtensions]);
@@ -1082,7 +1086,7 @@ const VoidenEditorInner = ({
   }, [editor, source, tabId, clearUnsaved, memoizedSchema]);
 
   // Fallback: if full value maps are unavailable, keep validity highlighting via keys-only lists.
-  const { data: envKeys } = useEnvironmentKeys(source);
+  const { data: envKeys } = useEnvironmentKeys(variablesFile);
   const { data: voidVariableKeys } = useVoidVariables();
 
   const queryClient = useQueryClient();

@@ -1,22 +1,23 @@
 #!/usr/bin/env node
-import { program } from 'commander'
+import { program, Option } from 'commander'
 import { readFileSync, existsSync, statSync, writeFileSync, mkdirSync, unlinkSync } from 'fs'
 import { resolve, relative, basename, join, dirname } from 'path'
 import { fileURLToPath } from 'url'
 import chalk from 'chalk'
 import { runVoidFile } from './runner.js'
 import { resolveFiles } from './discovery.js'
+import { exportOpenApiFromPath, openApiFormatFor } from './openapiExport.js'
 import { discoverTools, verifyTools, validateTools, upsertToolStatus, registerToolsFromDecisions, planServedTools, getCommitSha } from './mcpToolCapability.js'
 import type { ToolDef } from './toolRegistry.js'
-import { registerFixedTools, type SelectedEnv } from './mcpServing.js'
-import { createMcpSessionStore } from './mcpSessions.js'
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
+import { registerFixedTools } from './mcpServing.js'
+import { createMcpHttpServing, serveMcpStdio, type McpServerDefinition } from './mcpServer.js'
 import { createServer as createHttpServer } from 'node:http'
 import { loadEnabledPlugins } from './plugins/loader.js'
 import { exportToCsv } from './report/csv.js'
+import { exportToJunit } from './report/junit.js'
+import { exportToHtml } from './report/html.js'
 import { sendMailReport } from './report/mail.js'
+import { maskSecrets } from './report/maskSecrets.js'
 import { getCorePlugins, findPlugin, hasCoreRunner } from './plugins/registry.js'
 import { downloadCoreRunner } from './plugins/loader.js'
 import {
@@ -44,14 +45,20 @@ import {
   getMcpStatus,
   MCP_SKILL_MARKDOWN,
 } from '@voiden/executors'
-import { loadEnvFile } from './envFile.js'
+import { loadEnvFile, parseEnvVarPair } from './envFile.js'
 import { resolveCliEnv } from './envProfiles.js'
+import { FileJar, cookieEnvironmentKey, readCookieFile } from '@voiden/executors'
 import {
   appendSessionResults,
   loadSessionResults,
   clearSession,
 } from './session.js'
+import { shouldSaveRuntimeVars, saveRuntimeVars } from './savedVariables.js'
 import type { RunResult, CliReportEntry } from './types.js'
+import { printRequestResult, printRunSummary, printIterationHeader } from './cliPrint.js'
+import type { IterationRow } from '@voiden/executors'
+import { loadIterationData, planRunSteps, summarizeIterations, type IterationSummary } from './iterationRun.js'
+import type { RunEntry } from './types.js'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Exit codes — a stable, documented contract CI pipelines can branch on.
@@ -72,21 +79,6 @@ const EXIT_USAGE_ERROR = 2
 /** JSON output schema version — bump whenever a field is renamed, removed, or
  *  reinterpreted (adding a field is not a breaking change and does not need a bump). */
 const JSON_SCHEMA_VERSION = '1'
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Helpers
-// ─────────────────────────────────────────────────────────────────────────────
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes}B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)}MB`
-}
-
-function formatDuration(ms: number): string {
-  if (ms < 1000) return `${ms}ms`
-  return `${(ms / 1000).toFixed(2)}s`
-}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Spinner
@@ -114,183 +106,15 @@ function startSpinner(label: string): () => void {
 
 const DIVIDER = chalk.gray('─'.repeat(64))
 
-function printRunHeader(fileCount: number, pluginCount: number): void {
+function printRunHeader(fileCount: number, pluginCount: number, iterationCount?: number): void {
   console.log()
   console.log(
     chalk.bold.white('  voiden-runner') +
     chalk.gray(` · ${fileCount} file${fileCount !== 1 ? 's' : ''}`) +
+    (iterationCount !== undefined ? chalk.gray(` · ${iterationCount} iteration${iterationCount !== 1 ? 's' : ''}`) : '') +
     chalk.gray(` · ${pluginCount} plugin${pluginCount !== 1 ? 's' : ''} active`)
   )
   console.log(DIVIDER)
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Report entry renderer
-// ─────────────────────────────────────────────────────────────────────────────
-
-function renderReportEntries(entries: CliReportEntry[], verbose: boolean): void {
-  const assertions = entries.filter(e => e.type === 'assertion')
-  const logs = entries.filter(e => e.type === 'log')
-  const sections = entries.filter(e => e.type === 'section')
-
-  // Assertions — always shown (mirrors the test panel in the app)
-  if (assertions.length > 0) {
-    const passed = assertions.filter(e => e.type === 'assertion' && e.passed).length
-    const failed = assertions.length - passed
-    console.log(
-      `       assertions: ${chalk.green(`${passed} passed`)}` +
-      (failed > 0 ? chalk.red(` · ${failed} failed`) : '')
-    )
-    for (const e of assertions) {
-      if (e.type !== 'assertion') continue
-      const icon = e.passed ? chalk.green('  ✓') : chalk.red('  ✗')
-      let line = `       ${icon}  ${e.message}`
-      if (!e.passed && e.actual !== undefined && e.expected !== undefined) {
-        line += chalk.gray(`  (got ${JSON.stringify(e.actual)}, expected ${e.operator ?? '=='} ${JSON.stringify(e.expected)})`)
-      }
-      console.log(line)
-    }
-  }
-
-  // Script logs — only shown in verbose mode (same as app behaviour: logs visible in console panel)
-  if (verbose && logs.length > 0) {
-    const levelIcon: Record<string, string> = {
-      info: chalk.blue('ℹ'),
-      debug: chalk.gray('•'),
-      warn: chalk.yellow('⚠'),
-      error: chalk.red('✗'),
-      log: chalk.gray('·'),
-    }
-    for (const e of logs) {
-      if (e.type !== 'log') continue
-      const icon = (e.level ? levelIcon[e.level] : undefined) ?? chalk.gray('·')
-      console.log(chalk.gray(`       ${icon}  ${e.message}`))
-    }
-  }
-
-  // Section titles — shown when verbose, useful for grouping named test blocks
-  if (verbose) {
-    for (const e of sections) {
-      if (e.type !== 'section') continue
-      console.log(chalk.bold.gray(`       ── ${e.title} ──`))
-    }
-  }
-}
-
-function printKeyValue(label: string, obj: Record<string, string> | undefined) {
-  if (!obj || Object.keys(obj).length === 0) return
-  console.log(chalk.gray(`         ${label}:`))
-  for (const [k, v] of Object.entries(obj)) {
-    console.log(chalk.gray(`           ${chalk.dim(k + ':')} ${v}`))
-  }
-}
-
-function printBody(label: string, body: string | undefined) {
-  if (!body) return
-  console.log(chalk.gray(`         ${label}:`))
-  for (const line of body.split('\n')) {
-    console.log(chalk.gray(`           ${line}`))
-  }
-}
-
-function printRequestResult(
-  result: RunResult,
-  filePath: string,
-  index: number,
-  total: number,
-  showReq: boolean,
-  showRes: boolean,
-  verbose: boolean,
-): void {
-  const icon = result.success ? chalk.green('  ✓') : chalk.red('  ✗')
-  const counter = chalk.gray(`[${index}/${total}]`)
-  const fileName = chalk.bold(basename(filePath))
-
-  console.log()
-  console.log(`${counter} ${fileName}`)
-
-  const proto = chalk.cyan(result.protocol.toUpperCase().padEnd(4))
-  const method = result.method ? chalk.bold(result.method.padEnd(6)) + ' ' : '       '
-  const url = chalk.underline(result.url || '—')
-  const time = chalk.gray(formatDuration(result.durationMs))
-
-  let statusPart = ''
-  if (result.status !== undefined) {
-    const statusColor = result.success ? chalk.green : chalk.red
-    statusPart = statusColor(`  ${result.status} ${result.statusText ?? ''}`)
-  } else if (result.connected !== undefined) {
-    statusPart = result.connected
-      ? chalk.green('  Connected')
-      : chalk.red('  Failed to connect')
-  }
-
-  let sizePart = ''
-  if (result.size !== undefined) {
-    sizePart = chalk.gray(`  ${formatBytes(result.size)}`)
-  }
-
-  console.log(`${icon}  ${proto} ${method}${url}${statusPart}  ${time}${sizePart}`)
-
-  // ── Always show request details on failure (helps debug "fetch failed") ────
-  if (!result.success) {
-    if (result.error) console.log(chalk.red(`       ${result.error}`))
-    console.log(chalk.gray('       ↳ request sent:'))
-    console.log(chalk.gray(`           url:    ${result.url || '—'}`))
-    if (result.method) console.log(chalk.gray(`           method: ${result.method}`))
-    printKeyValue('headers', result.requestHeaders)
-    if (result.requestBody) printBody('body', result.requestBody)
-  }
-
-  // ── Report entries (emitted by plugins) ───────────────────────────────────
-  if (result.reportEntries && result.reportEntries.length > 0) {
-    renderReportEntries(result.reportEntries, verbose)
-  }
-
-  // ── Legacy assertion fields ───────────────────────────────────────────────
-  if (!result.reportEntries && (result.assertionsPassed !== undefined || result.assertionsFailed !== undefined)) {
-    const p = result.assertionsPassed ?? 0
-    const f = result.assertionsFailed ?? 0
-    console.log(`       assertions: ${chalk.green(`${p} passed`)}${f > 0 ? chalk.red(` · ${f} failed`) : ''}`)
-  }
-
-  // ── --show-req ────────────────────────────────────────────────────────────
-  if (showReq && result.success) {
-    console.log(chalk.gray('       ↳ request:'))
-    console.log(chalk.gray(`           url:    ${result.url || '—'}`))
-    if (result.method) console.log(chalk.gray(`           method: ${result.method}`))
-    printKeyValue('headers', result.requestHeaders)
-    if (result.requestBody) printBody('body', result.requestBody)
-  }
-
-  // ── --show-res ────────────────────────────────────────────────────────────
-  if (showRes) {
-    console.log(chalk.gray('       ↳ response:'))
-    printKeyValue('headers', result.responseHeaders)
-    if (result.body) printBody('body', result.body)
-  }
-}
-
-function printRunSummary(
-  results: Array<{ file: string; result: RunResult }>,
-  totalMs: number,
-): void {
-  const passed = results.filter(r => r.result.success).length
-  const failed = results.length - passed
-
-  console.log()
-  console.log(DIVIDER)
-
-  const passedStr = passed > 0 ? chalk.green(`${passed} passed`) : chalk.gray('0 passed')
-  const failedStr = failed > 0 ? chalk.red(`${failed} failed`) : chalk.gray('0 failed')
-
-  console.log(
-    `  ${chalk.bold('Summary')}  ` +
-    `${results.length} request${results.length !== 1 ? 's' : ''}  ·  ` +
-    `${passedStr}  ·  ${failedStr}  ·  ` +
-    chalk.gray(formatDuration(totalMs) + ' total')
-  )
-  console.log(DIVIDER)
-  console.log()
 }
 
 /**
@@ -299,8 +123,9 @@ function printRunSummary(
  * codes against — see the exit-codes comment above for the versioning rule.
  */
 function buildJsonReport(
-  results: Array<{ file: string; result: RunResult }>,
-  extra: { totalDurationMs?: number; activePlugins?: string[] } = {},
+  results: RunEntry[],
+  extra: { totalDurationMs?: number; activePlugins?: string[]; iterations?: IterationSummary } = {},
+  showSecrets = false,
 ) {
   const passed = results.filter(r => r.result.success).length
   return {
@@ -311,16 +136,19 @@ function buildJsonReport(
       failed: results.length - passed,
       ...extra,
     },
-    requests: results.map(r => ({ file: r.file, ...r.result })),
+    // `iteration` is left out of the JSON when undefined (no --data file).
+    requests: (showSecrets ? results : maskSecrets(results)).map(({ file, iteration, result }) => ({ file, iteration, ...result })),
   }
 }
 
 function printRunSummaryJson(
-  results: Array<{ file: string; result: RunResult }>,
+  results: RunEntry[],
   totalMs: number,
   activePlugins: string[],
+  iterations?: IterationSummary,
+  showSecrets = false,
 ): void {
-  const output = buildJsonReport(results, { totalDurationMs: totalMs, activePlugins })
+  const output = buildJsonReport(results, { totalDurationMs: totalMs, activePlugins, iterations }, showSecrets)
   console.log(JSON.stringify(output, null, 2))
 }
 
@@ -540,6 +368,12 @@ program
     }
   })
 
+/** The saved-cookie list that matches the environment chosen on the command line. */
+function cliCookieKey(opts: { env?: string; profile?: string | boolean; environment?: string }, projectRoot: string): string {
+  const profile = typeof opts.profile === 'string' ? opts.profile : undefined
+  return cookieEnvironmentKey(projectRoot, profile, opts.env ? resolve(projectRoot, opts.env) : opts.environment)
+}
+
 // ── voiden-runner run ─────────────────────────────────────────────────────────
 
 program
@@ -551,7 +385,8 @@ program
     '    voiden-runner run ./requests/\n' +
     '    voiden-runner run auth.void users.void ./smoke/\n' +
     '    voiden-runner run ./ --env .env.staging --bail\n' +
-    '    voiden-runner run ./ --profile staging --environment staging.eu\n'
+    '    voiden-runner run ./ --profile staging --environment staging.eu\n' +
+    '    voiden-runner run ./ --data users.csv\n'
   )
   .option('-e, --env <path>', 'Path to one plain .env file for variable substitution — for a file outside the project\'s profile convention (e.g. a CI-provided secrets path). Mutually exclusive with --profile.')
   .option('--profile [name]', 'Use a project env profile (.voiden/env-<profile>-{public,private}.yaml, or that profile\'s legacy .env* fallback) — the same profile system the MCP select_environment tool exposes to an agent, now reachable from the command line too. Bare --profile (no name) means "default". Mutually exclusive with --env.')
@@ -560,16 +395,25 @@ program
     memo.push(val)
     return memo
   }, [])
+  .option('--data <file>', 'Run every file once per row of a .csv, .json or .yaml data file, with that row\'s columns available as {{data.<column>}} variables, in place of the files\' own data blocks')
   .option('--show-req', 'Print sent request headers and body for each request')
   .option('--show-res', 'Print response headers and body for each request')
   .option('--bail', 'Stop immediately on first failure and exit 1 (CI fast-fail)')
   .option('--stop-on-failure', 'Alias for --bail: stop on first failure, exit 1 (shell set -e friendly)')
   .option('--fail-on-error', 'Exit with code 1 if any request fails (runs all files first)')
   .option('--verbose', 'Print plugin and script logs')
+  .option('--mask <name>', 'Also hide the value of this header, query parameter or body field in all output (can be used multiple times). Authorization, Cookie, api_key, password and similar names are hidden already.', (val: string, memo: string[]) => {
+    memo.push(val)
+    return memo
+  }, [])
+  .option('--show-secrets', 'Do not hide tokens, API keys, cookies and passwords in the terminal, --json or --output-json. CSV, HTML, JUnit and email reports stay masked.')
   .option('--json', 'Output results as JSON (suppresses normal output — useful for CI pipelines)')
   .option('--no-session', 'Completely stateless run — no variables are loaded from disk, shared between files, or saved')
+  .option('--no-cookies', 'Do not store cookies from responses or send stored ones')
   .option('--output-json <file>', 'Write the full result object to a JSON file — pass to the next CLI, script, or tool')
   .option('--csv <path>', 'Export full report (request + response headers, bodies, assertions) to a CSV file')
+  .option('--junit <path>', 'Export a JUnit XML report (one suite per file; no headers or bodies) for CI test dashboards')
+  .option('--html <path>', 'Export a standalone HTML report (same layout as the email report, includes headers and bodies) to a file')
   .option('--mail', 'Send HTML report to address specified in VOIDEN_MAIL_TO env')
   .option('--mail-to <address>', 'Send HTML report to this email address')
   .option('--mail-from <address>', 'Sender address for the report email')
@@ -579,6 +423,15 @@ program
   .option('--smtp-secure', 'Use TLS for SMTP (true/false)')
   .option('--smtp-user <user>', 'SMTP username')
   .option('--smtp-pass <pass>', 'SMTP password')
+  .option('-k, --insecure', 'Disable TLS certificate verification for HTTPS requests')
+  .option('--proxy <url>', 'Route HTTP/HTTPS requests through this proxy URL (overrides HTTP_PROXY/HTTPS_PROXY)')
+  .addOption((() => {
+    // Prevent Commander from treating --no-proxy <hosts> as a boolean negation of --proxy.
+    const opt = new Option('--no-proxy <hosts>', 'Comma-separated host/domain patterns to bypass proxy (overrides NO_PROXY)')
+    opt.negate = false
+    opt.attributeName = () => 'noProxy'
+    return opt
+  })())
   .action(async (paths: string[], opts) => {
     // Priority order (lowest → highest):
     //   system env (process.env) → --env file → --env-var overrides
@@ -601,18 +454,16 @@ program
     // 2. Individual --env-var overrides
     if (opts.envVar && Array.isArray(opts.envVar)) {
       for (const pair of opts.envVar) {
-        const eq = pair.indexOf('=')
-        if (eq === -1) {
+        const parsed = parseEnvVarPair(pair)
+        if (!parsed) {
           console.error(chalk.red(`  ✗  Invalid --env-var format: "${pair}" (expected key=value)`))
           process.exit(EXIT_USAGE_ERROR)
         }
-        const key = pair.slice(0, eq).trim()
-        const val = pair.slice(eq + 1).trim().replace(/^["']|["']$/g, '')
-        if (!key) {
+        if (!parsed.key) {
           console.error(chalk.red(`  ✗  Invalid --env-var format: "${pair}" (key cannot be empty)`))
           process.exit(EXIT_USAGE_ERROR)
         }
-        env[key] = val
+        env[parsed.key] = parsed.value
       }
     }
 
@@ -622,6 +473,22 @@ program
       console.error(chalk.red('No .void files found at the given path(s)'))
       process.exit(EXIT_USAGE_ERROR)
     }
+
+    // --data: every file runs once per row of the data file, in place of any
+    // `data` block the files have of their own.
+    let iterationRows: IterationRow[] | undefined
+    if (opts.data) {
+      try {
+        iterationRows = loadIterationData(resolve(opts.data))
+      } catch (err: any) {
+        console.error(chalk.red(`  ✗  ${err.message}`))
+        process.exit(EXIT_USAGE_ERROR)
+      }
+    }
+    const iterationCount = iterationRows?.length ?? 1
+    // Without --data, a file with a `data` block runs once per row of its own data file.
+    const steps = await planRunSteps(resolvedFiles, iterationRows, process.cwd())
+    const perFileIterations = !iterationRows && steps.some(step => step.iteration !== undefined)
 
     // --stop-on-failure is a CI-friendly alias for --bail
     const stopOnFailure: boolean = opts.bail || opts.stopOnFailure
@@ -650,9 +517,14 @@ program
       }
     }
 
+    if (opts.showSecrets && opts.outputJson && mailTo) {
+      console.error(chalk.red('  ✗  --show-secrets cannot be used when --output-json is attached to an email.'))
+      process.exit(EXIT_USAGE_ERROR)
+    }
+
     const runStart = Date.now()
     let anyFailed = false
-    const allResults: Array<{ file: string; result: RunResult }> = []
+    const allResults: RunEntry[] = []
 
     // In-memory runtime variables — shared across all files in this run.
     // Captured from {{$res.xxx}} runtime-variable blocks after each request.
@@ -661,9 +533,12 @@ program
 
     // Load persisted runtime variables if not disabled
     const VARS_PATH = join(STORE_DIR, '.process.env.json')
+    // True once the saved file was read, so a run that removes every variable still rewrites it.
+    let loadedSavedVars = false
     if (opts.session && existsSync(VARS_PATH)) {
       try {
         const data = JSON.parse(readFileSync(VARS_PATH, 'utf-8'))
+        loadedSavedVars = true
         Object.assign(runtimeVars, data)
         if (opts.verbose) console.log(chalk.gray(`  [vars] Loaded ${Object.keys(data).length} persisted variables from ${VARS_PATH}`))
       } catch {
@@ -674,26 +549,57 @@ program
     // Load plugins once for the entire session — not once per file.
     const activePlugins = await loadEnabledPlugins(opts.verbose ?? false)
 
-    // Collect results
-    for (let i = 0; i < resolvedFiles.length; i++) {
-      const file = resolvedFiles[i]
-      const stopSpinner = opts.json ? () => {} : startSpinner(`[${i + 1}/${resolvedFiles.length}]  ${basename(file)}`)
+    // Session mode uses the project's saved cookies (.voiden/cookies.json, shared with the app).
+    // With --no-session each file gets its own jar in memory.
+    const cookieJar = !opts.cookies || (opts.session && !readCookieFile(process.cwd()).enabled)
+      ? false as const
+      : opts.session
+        ? new FileJar(process.cwd(), cliCookieKey(opts, process.cwd()))
+        : undefined
+
+    // Collect results — every file once, or once per data row (--data, or the
+    // file's own `data` block). The row's values resolve as {{data.<column>}}
+    // and leave env untouched. Runtime variables carry over from one
+    // iteration to the next, as they do from file to file.
+    for (let k = 0; k < steps.length; k++) {
+      const step = steps[k]
+      const { file, row, iteration } = step
+      const progress = `[${step.fileIndex + 1}/${resolvedFiles.length}]  ${basename(file)}`
+      const stopSpinner = opts.json ? () => {} : startSpinner(iteration ? `iteration ${iteration}/${step.iterationTotal}  ${progress}` : progress)
 
       try {
+        if (step.error) throw new Error(step.error)
         // --no-session: each file is fully isolated — no vars flow from one file to another.
         // Session mode: all files share runtimeVars so captured vars chain across files.
         const fileVars = opts.session ? runtimeVars : {}
-        const { results } = await runVoidFile(file, { env, verbose: opts.verbose, runtimeVars: fileVars, activePlugins, projectRoot: process.cwd() })
+        const { results } = await runVoidFile(file, {
+          env,
+          data: row?.values,
+          iteration: row && iteration && step.iterationTotal ? { index: iteration, total: step.iterationTotal, name: row.name } : undefined,
+          verbose: opts.verbose,
+          runtimeVars: fileVars,
+          activePlugins,
+          projectRoot: process.cwd(),
+          network: {
+            insecure: opts.insecure,
+            proxy: opts.proxy,
+            noProxy: opts.noProxy,
+          },
+          cookieJar,
+        })
         stopSpinner()
-        for (const { result } of results) {
+        for (const { label, result } of results) {
           if (!result.success) anyFailed = true
-          allResults.push({ file, result })
+          allResults.push({ file, label, iteration, iterationTotal: step.iterationTotal, iterationName: row?.name, result })
         }
       } catch (err: any) {
         stopSpinner()
         anyFailed = true
         allResults.push({
           file,
+          iteration,
+          iterationTotal: step.iterationTotal,
+          iterationName: row?.name,
           result: {
             protocol: 'unknown',
             url: '',
@@ -706,11 +612,16 @@ program
 
       // --bail / --stop-on-failure: halt immediately, let shell set -e propagate
       if (stopOnFailure && anyFailed) {
+        const skipped = steps.length - k - 1
         console.log()
-        console.log(chalk.red(`  ✗  Stopped on first failure — ${resolvedFiles.length - i - 1} file(s) skipped`))
+        console.log(chalk.red(`  ✗  Stopped on first failure — ${skipped} remaining run(s) skipped`))
         console.log(chalk.gray('     (exit code 1 — shell set -e will abort the parent script)'))
         break
       }
+    }
+
+    for (const { result } of allResults) {
+      if (opts.mask.length) result.secretNames = [...(result.secretNames ?? []), ...opts.mask]
     }
 
     // Save session results if not disabled
@@ -720,26 +631,35 @@ program
 
     const totalMs = Date.now() - runStart
 
-    // Save runtime variables if not disabled
-    if (opts.session && Object.keys(runtimeVars).length > 0) {
+    // Save runtime variables if not disabled (see shouldSaveRuntimeVars for the empty case).
+    if (opts.session && shouldSaveRuntimeVars(runtimeVars, loadedSavedVars)) {
       try {
-        mkdirSync(STORE_DIR, { recursive: true })
-        writeFileSync(VARS_PATH, JSON.stringify(runtimeVars, null, 2), 'utf-8')
+        saveRuntimeVars(VARS_PATH, runtimeVars)
         if (!opts.json) console.log(chalk.gray(`  [vars] Saved ${Object.keys(runtimeVars).length} runtime variables to ${VARS_PATH}`))
       } catch (err: any) {
         if (opts.verbose) console.error(chalk.red(`  [vars] Failed to save runtime variables: ${err?.message}`))
       }
     }
 
+    const iterationSummary = iterationRows || perFileIterations
+      ? summarizeIterations(allResults, perFileIterations)
+      : undefined
+
     if (opts.json) {
-      printRunSummaryJson(allResults, totalMs, activePlugins)
+      printRunSummaryJson(allResults, totalMs, activePlugins, iterationSummary, opts.showSecrets)
     } else {
-      printRunHeader(resolvedFiles.length, activePlugins.length)
+      // Masked as one set, so a token from one request is also hidden where a later one repeats it.
+      const printable = opts.showSecrets ? allResults : maskSecrets(allResults)
+      printRunHeader(resolvedFiles.length, activePlugins.length, iterationRows?.length)
       for (let i = 0; i < allResults.length; i++) {
-        const { file, result } = allResults[i]
-        printRequestResult(result, file, i + 1, allResults.length, opts.showReq ?? false, opts.showRes ?? false, opts.verbose ?? false)
+        const { file, iteration, result } = printable[i]
+        const previous = allResults[i - 1]
+        if (iteration !== undefined && (iteration !== previous?.iteration || file !== previous?.file && perFileIterations)) {
+          printIterationHeader(iteration, allResults[i].iterationTotal ?? iterationCount, allResults[i].iterationName)
+        }
+        printRequestResult(result, file, i + 1, allResults.length, opts.showReq ?? false, opts.showRes ?? false, opts.verbose ?? false, opts.showSecrets)
       }
-      printRunSummary(allResults, totalMs)
+      printRunSummary(allResults, totalMs, iterationSummary)
     }
 
     // ── CSV export ────────────────────────────────────────────────────────────
@@ -753,10 +673,31 @@ program
       }
     }
 
+    // ── JUnit XML export ──────────────────────────────────────────────────────
+    // Success lines are suppressed under --json so stdout stays machine-readable.
+    if (opts.junit) {
+      try {
+        const junitPath = exportToJunit(allResults, opts.junit)
+        if (!opts.json) console.log(chalk.green(`  ✓  JUnit report saved to ${junitPath}`))
+      } catch (err: any) {
+        console.error(chalk.red(`  ✗  Failed to write JUnit XML: ${err?.message ?? String(err)}`))
+      }
+    }
+
+    // ── HTML export ───────────────────────────────────────────────────────────
+    if (opts.html) {
+      try {
+        const htmlPath = exportToHtml(allResults, totalMs, opts.html)
+        if (!opts.json) console.log(chalk.green(`  ✓  HTML report saved to ${htmlPath}`))
+      } catch (err: any) {
+        console.error(chalk.red(`  ✗  Failed to write HTML: ${err?.message ?? String(err)}`))
+      }
+    }
+
     // ── Output JSON to file (before mail so it can be attached) ──────────────
     let savedJsonPath: string | undefined
     if (opts.outputJson) {
-      const jsonData = buildJsonReport(allResults, { totalDurationMs: totalMs, activePlugins })
+      const jsonData = buildJsonReport(allResults, { totalDurationMs: totalMs, activePlugins, iterations: iterationSummary }, opts.showSecrets)
       try {
         mkdirSync(dirname(opts.outputJson), { recursive: true })
         writeFileSync(opts.outputJson, JSON.stringify(jsonData, null, 2) + '\n', 'utf-8')
@@ -876,7 +817,7 @@ const reportCmd = program
   .option('--show-res', 'Print response headers and body for each request')
   .option('--verbose', 'Print plugin and script logs')
   .action((opts) => {
-    const results = loadSessionResults()
+    const results = maskSecrets(loadSessionResults())
     if (results.length === 0) {
       console.error(chalk.red('  ✗  No results found in session. Run some .void files first.'))
       return
@@ -914,6 +855,8 @@ reportCmd
   .alias('gen')
   .option('-e, --env <path>', 'Path to .env or .yaml file for SMTP configuration')
   .option('--csv <path>', 'Export session results to a CSV file')
+  .option('--junit <path>', 'Export session results as a JUnit XML report (one suite per file; no headers or bodies)')
+  .option('--html <path>', 'Export session results as a standalone HTML report (includes headers and bodies)')
   .option('--output-json <file>', 'Write full result object to a JSON file (also attached to email if --mail is used)')
   .option('--mail', 'Send HTML report to VOIDEN_MAIL_TO (attaches --csv and/or --output-json if provided)')
   .option('--mail-to <address>', 'Send HTML report to this email address (attaches --csv and/or --output-json if provided)')
@@ -958,8 +901,8 @@ reportCmd
       }
     }
 
-    if (!opts.csv && !opts.outputJson && !mailTo) {
-      console.log(chalk.gray(`  Session has ${results.length} accumulated results. Specify --csv or --output-json to generate a report.`))
+    if (!opts.csv && !opts.junit && !opts.html && !opts.outputJson && !mailTo) {
+      console.log(chalk.gray(`  Session has ${results.length} accumulated results. Specify --csv, --junit, --html or --output-json to generate a report.`))
       return
     }
 
@@ -970,6 +913,26 @@ reportCmd
         console.log(chalk.green(`  ✓  CSV report saved to ${savedCsvPath}`))
       } catch (err: any) {
         console.error(chalk.red(`  ✗  Failed to write CSV: ${err?.message ?? String(err)}`))
+      }
+    }
+
+    if (opts.junit) {
+      try {
+        const junitPath = exportToJunit(results, opts.junit)
+        console.log(chalk.green(`  ✓  JUnit report saved to ${junitPath}`))
+      } catch (err: any) {
+        console.error(chalk.red(`  ✗  Failed to write JUnit XML: ${err?.message ?? String(err)}`))
+      }
+    }
+
+    if (opts.html) {
+      try {
+        // Session results have no wall-clock run time; sum the per-request durations.
+        const sessionMs = results.reduce((sum, r) => sum + r.result.durationMs, 0)
+        const htmlPath = exportToHtml(results, sessionMs, opts.html)
+        console.log(chalk.green(`  ✓  HTML report saved to ${htmlPath}`))
+      } catch (err: any) {
+        console.error(chalk.red(`  ✗  Failed to write HTML: ${err?.message ?? String(err)}`))
       }
     }
 
@@ -1611,47 +1574,19 @@ mcpCmd
     const decisions = await planServedTools(projectRoot, env, activePlugins)
     const commitSha = getCommitSha(projectRoot)
     const servedCount = decisions.filter((d) => d.served).length
-    // Shared across calls so {{process.xxx}} runtime variables chain the
-    // same way they do for the stdio path and for @voiden/mcp.
-    const runtimeVars: Record<string, any> = {}
-    // Set by select_environment, read by run_request as its base env layer
-    // — shared by reference across calls the same way runtimeVars is.
-    const selectedEnv: SelectedEnv = { vars: {} }
+    const definition: McpServerDefinition = {
+      name: 'voiden-runner',
+      version: '1.0.0',
+      register: (server, { runtimeVars, selectedEnv }) => {
+        registerFixedTools(server, projectRoot, runtimeVars, activePlugins, selectedEnv)
+        registerToolsFromDecisions(server, decisions, env, runtimeVars, activePlugins, commitSha, projectRoot)
+      },
+    }
 
     if (opts.http) {
       const port = Number(opts.port)
       const host = opts.host
-      // Per-client — runtimeVars/selectedEnv above stay the stdio path's
-      // (one client per process); over HTTP every client gets its own.
-      const sessions = createMcpSessionStore(() => ({ runtimeVars: {} as Record<string, any>, selectedEnv: { vars: {} } as SelectedEnv }))
-
-      // A fresh McpServer + transport per HTTP request — this is how the
-      // SDK's own stateless example (examples/server/simpleStatelessStreamableHttp.js)
-      // does it, not an arbitrary choice: reusing one transport across
-      // requests returns 500s. Cheap: registration is just schema/handler
-      // wiring against the already-computed `decisions`, no re-verification.
-      const httpServer = createHttpServer(async (req, res) => {
-        try {
-          const session = sessions.forRequest(req, res)
-          const requestServer = new McpServer({ name: 'voiden-runner', version: '1.0.0' })
-          registerFixedTools(requestServer, projectRoot, session.runtimeVars, activePlugins, session.selectedEnv)
-          registerToolsFromDecisions(requestServer, decisions, env, session.runtimeVars, activePlugins, commitSha, projectRoot)
-          const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined })
-          await requestServer.connect(transport)
-          res.on('close', () => {
-            transport.close()
-            requestServer.close()
-          })
-          await transport.handleRequest(req, res)
-        } catch (err: any) {
-          console.error(chalk.red(`  ✗  Error handling MCP request: ${err?.message ?? String(err)}`))
-          if (!res.headersSent) {
-            res.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({
-              jsonrpc: '2.0', error: { code: -32603, message: 'Internal server error' }, id: null,
-            }))
-          }
-        }
-      })
+      const httpServer = createHttpServer(createMcpHttpServing(definition).handle)
       httpServer.listen(port, host, () => {
         console.error(chalk.green(`  ✓  voiden-runner mcp serve — listening on http://${host}:${port}/mcp`))
         console.error(chalk.gray(`     ${servedCount} tool(s) served (plus list_void_files, list_requests, run_request, write_result, list_environments, select_environment)`))
@@ -1665,10 +1600,7 @@ mcpCmd
       // reserved for the JSON-RPC stream, so nothing gets printed there.
       // Startup info goes to stderr only, same discipline @voiden/mcp's
       // own entrypoint already follows (it prints nothing).
-      const server = new McpServer({ name: 'voiden-runner', version: '1.0.0' })
-      registerFixedTools(server, projectRoot, runtimeVars, activePlugins, selectedEnv)
-      registerToolsFromDecisions(server, decisions, env, runtimeVars, activePlugins, commitSha, projectRoot)
-      await server.connect(new StdioServerTransport())
+      serveMcpStdio(definition)
     }
   })
 
@@ -1815,6 +1747,65 @@ toolCmd
     }
 
     process.exit(anyFailing ? EXIT_RUN_FAILURE : EXIT_SUCCESS)
+  })
+
+// ── voiden-runner export ──────────────────────────────────────────────────────
+
+const exportCmd = program
+  .command('export')
+  .description('Export .void requests to other formats')
+
+exportCmd
+  .command('openapi [path]')
+  .description(
+    'Build an OpenAPI 3.1 spec from every .void file under a folder (default: current folder)\n\n' +
+    '  Each REST request becomes an operation: path/query/header tables become parameters,\n' +
+    '  body blocks the request body, auth blocks security schemes, and saved responses examples.\n\n' +
+    '  Examples:\n' +
+    '    voiden-runner export openapi                      # YAML to stdout\n' +
+    '    voiden-runner export openapi ./api -o openapi.json\n' +
+    '    voiden-runner export openapi --format json --title "Orders API"'
+  )
+  .option('-o, --output <file>', 'Write the spec to a file instead of stdout (format follows the extension)')
+  .option('-f, --format <format>', 'yaml or json (default: yaml, or json for a .json --output)')
+  .option('--title <title>', 'info.title of the spec', 'Voiden API')
+  .option('--api-version <version>', 'info.version of the spec', '1.0.0')
+  .option('--project-root <dir>', 'Root that linked blocks resolve against (default: the exported folder)')
+  .action(async (inputPath: string | undefined, opts: { output?: string; format?: string; title: string; apiVersion: string; projectRoot?: string }) => {
+    const target = resolve(inputPath ?? '.')
+    if (!existsSync(target)) {
+      console.error(chalk.red(`  ✗  Path not found: ${target}`))
+      process.exit(EXIT_USAGE_ERROR)
+    }
+
+    let format
+    try {
+      format = openApiFormatFor(opts.format, opts.output)
+    } catch (err) {
+      console.error(chalk.red(`  ✗  ${(err as Error).message}`))
+      process.exit(EXIT_USAGE_ERROR)
+    }
+
+    const result = await exportOpenApiFromPath(target, {
+      format,
+      title: opts.title,
+      version: opts.apiVersion,
+      projectRoot: opts.projectRoot ? resolve(opts.projectRoot) : undefined,
+    })
+
+    // Warnings go to stderr so `export openapi > spec.yaml` stays a clean spec.
+    for (const w of result.warnings) console.error(chalk.yellow(`  ⚠  ${w.file}: ${w.message}`))
+
+    if (opts.output) {
+      const out = resolve(opts.output)
+      mkdirSync(dirname(out), { recursive: true })
+      writeFileSync(out, result.text, 'utf-8')
+      console.error(chalk.green(`  ✓  ${result.operationCount} operation(s) from ${result.fileCount} file(s) written to ${out}`))
+    } else {
+      process.stdout.write(result.text)
+    }
+
+    process.exit(result.fileCount === 0 ? EXIT_USAGE_ERROR : EXIT_SUCCESS)
   })
 
 program.parse()

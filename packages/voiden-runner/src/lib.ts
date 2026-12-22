@@ -8,6 +8,17 @@
 
 export { runVoidFile, getRequestPreview, findRequestBlock } from './runner.js'
 export type { RunOptions, SectionResult, RunFileResult, RawRequestInfo } from './runner.js'
+export { createCliElectron, createCliScriptSendRequest, replaceCliVariables } from './cliElectron.js'
+export type { CliElectron } from './cliElectron.js'
+export {
+  createCliDispatcher,
+  ensureUndiciAgent,
+  isHostBypassed,
+  resolveCliExtraCa,
+  resolveCliProxyForUrl,
+  resolveCliTlsDisabled,
+} from './dispatcher.js'
+export type { CliNetworkOptions, ResolvedCliProxy } from './dispatcher.js'
 
 export { collectVoidFiles, resolveFiles } from './discovery.js'
 
@@ -20,7 +31,15 @@ export { loadEnvFile } from './envFile.js'
 export { resolveCliEnv, resolveEnvProfile, discoverEnvProfiles, EnvCliOptsError } from './envProfiles.js'
 export type { EnvCliOpts, EnvProfileInfo } from './envProfiles.js'
 
-export type { RunResult, CliReportEntry } from './types.js'
+// Data-driven runs (`run --data <file>`) — shared with the bundled `voiden run`.
+// The data file parser lives in @voiden/executors, shared with the app.
+export { iterationDataFormat, parseIterationData, parseCsvIterationData, parseJsonIterationData, parseYamlIterationData, resolveDataVariables } from '@voiden/executors'
+export type { IterationRow, IterationDataFormat } from '@voiden/executors'
+export { loadIterationData, planRunSteps, readFileDataRows, summarizeIterations } from './iterationRun.js'
+export type { RunStep } from './iterationRun.js'
+export type { IterationSummary } from './iterationRun.js'
+
+export type { RunResult, RunEntry, CliReportEntry } from './types.js'
 
 export { discoverTools, verifyTools, validateTools, upsertToolStatus, registerDynamicTools, registerToolsFromDecisions, planServedTools, getCommitSha, registerMcpToolCapabilityProvider } from './mcpToolCapability.js'
 export type { ToolState, ToolVerifyResult, ToolStatus, ToolValidationIssue, DiscoverToolsOptions, VerifyToolsOptions, ToolStatusRecord, ServeDecision, McpToolCapabilityProvider, VerifyEntryCacheRecord, VerifyEntryCache, PlanServedToolsOptions } from './mcpToolCapability.js'
@@ -28,19 +47,23 @@ export type { ToolDef, ToolExtraction, ToolParamDef, ToolVerifyEntry, ToolVerify
 
 export { buildMcpServer, registerFixedTools } from './mcpServing.js'
 export { createMcpSessionStore, type McpSessionStore } from './mcpSessions.js'
-export type { BuildMcpServerOptions, SelectedEnv } from './mcpServing.js'
+export type { BuildMcpServerOptions } from './mcpServing.js'
+export { createMcpHttpServing, serveMcpStdio } from './mcpServer.js'
+export type { McpHttpServing, McpServerDefinition, McpServerState, McpToolRegistrar, RegisterMcpTools, SelectedEnv } from './mcpServer.js'
 
 // Opt-in — NOT part of registerFixedTools/buildMcpServer's shared tool set,
 // see managementTools.ts's own doc comment for why. Lets a caller give an
 // agent write access to the local plugin cache (install/update) on top of
 // the 6 fixed tools everyone gets.
-export { registerPluginManagementTools } from './plugins/managementTools.js'
+export { registerPluginManagementTools, autoInstallMissingRunners } from './plugins/managementTools.js'
+export { setBundledRunnersDirs } from './plugins/bundledRunners.js'
 
 // Shared CLI pretty-printing for a RunResult — same --show-req/--show-res
 // detail and per-request formatting `voiden-runner run` itself uses,
 // exported so other CLIs (the bundled `voiden run` in apps/electron) can
 // render identical output instead of reimplementing it.
-export { printRequestResult, printRunSummary } from './cliPrint.js'
+export { maskSecrets } from './report/maskSecrets.js'
+export { printRequestResult, printRunSummary, printIterationHeader } from './cliPrint.js'
 
 // .void parsing, AI-agent integration (MCP registration + the standalone
 // "voiden-mcp" skill installed alongside the app's own richer "voiden"

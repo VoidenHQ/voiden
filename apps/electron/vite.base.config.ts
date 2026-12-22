@@ -28,7 +28,7 @@ export const builtins = ["electron", ...builtinModules.map((m) => [m, `node:${m}
 // symlink + `"type": "module"` with no "require" export condition) once the
 // `voiden` CLI's cli.js build (vite.cli.config.ts) started importing it —
 // its own third-party dependencies (chalk, nodemailer, yaml, zod,
-// @grpc/proto-loader, @modelcontextprotocol/sdk) are NOT added here, since
+// @grpc/proto-loader, @modelcontextprotocol/server) are NOT added here, since
 // those are real, non-workspace npm packages with proper CJS export
 // conditions — they stay external and get resolved from the packaged app's
 // own node_modules like any other dependency, not re-bundled a second time.

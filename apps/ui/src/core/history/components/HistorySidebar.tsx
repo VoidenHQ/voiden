@@ -1,8 +1,12 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import ReactCodeMirror from '@uiw/react-codemirror';
+import { urlLabel } from '../urlLabel';
 import { useHistoryStore } from '../historyStore';
 import { readHistory, clearHistory, checkAttachmentChanges, AttachmentChange } from '../historyManager';
 import { getProjectPathFn, importCurlFn } from '../pipelineHooks';
+import { buildCopyCurl } from '../copyCurl';
+import { prepareEnvironmentForEntry } from '../replayEnvironment';
+import { useSwitchEnvironment } from '../useSwitchEnvironment';
 import { HistoryEntry, getEntryMeta, getEntryPluginId } from '../types';
 import { historyAdapterRegistry } from '../adapterRegistry';
 import { voidenTheme } from '@/core/editors/code/CodeEditor';
@@ -13,7 +17,11 @@ import { useResponseStore } from '@/core/request-engine/stores/responseStore';
 import { METHOD_COLORS } from '@/constants';
 import { Tip } from '@/core/components/ui/Tip';
 import { useGetPanelTabs } from '@/core/layout/hooks';
-import { buildCurlForEntry, getHistoryRenderer } from '@/plugins';
+import { buildCurlForEntry, getHistoryRenderer, useEditorEnhancementStore } from '@/plugins';
+import { getSchema } from '@tiptap/core';
+import { voidenExtensions } from '@/core/editors/voiden/extensions';
+import { prosemirrorToMarkdown } from '@/core/file-system/hooks/useFileSystem';
+import { takeBasicAuthNode } from '../basicAuthTemplate';
 import { toast } from '@/core/components/ui/sonner';
 
 // ─── Code viewer ─────────────────────────────────────────────────────────────
@@ -329,11 +337,7 @@ const EntryCard: React.FC<EntryCardProps> = ({ entry, isCopied, query, sourceFil
   const bytes = meta.bytesContent;
   const status = meta.error ? 'ERR' : String(meta.statusCode ?? '—');
 
-  let urlDisplay = url;
-  try {
-    const u = new URL(url);
-    urlDisplay = u.host + u.pathname;
-  } catch { }
+  const urlDisplay = urlLabel(url);
 
   const q = query.toLowerCase();
   const matchInHeaders = q ? entry.request?.headers?.some(
@@ -721,9 +725,13 @@ export const HistorySidebar: React.FC = () => {
     }
   }, []);
 
+  const switchEnvironment = useSwitchEnvironment();
+
   const handleReplay = useCallback(async (entry: HistoryEntry) => {
     await guardAttachments(entry, async () => {
       try {
+        // After the attachment check, so cancelling that leaves the environment as it was.
+        if (!(await prepareEnvironmentForEntry(entry, switchEnvironment, toast.info))) return;
         const base = activeSource
           ? (activeSource.split('/').pop()?.replace(/\.void$/, '') ?? 'replay')
           : 'replay';
@@ -733,22 +741,27 @@ export const HistorySidebar: React.FC = () => {
         const title = `replay-${base}-${dt}.void`;
 
         if (!importCurlFn) return;
-        const curl = buildCurlForEntry(entry, projectPath ?? undefined);
-        await importCurlFn(title, curl);
+        // The WebSocket and gRPC commands can't carry Basic auth with variables, so it is added as a block.
+        const { entry: replayed, authNode } = entry.source ? takeBasicAuthNode(entry) : { entry, authNode: undefined };
+        const curl = buildCurlForEntry(replayed, projectPath ?? undefined);
+        await importCurlFn(title, curl, { variablesFrom: activeSource ?? undefined, authNode });
       } catch { }
     });
-  }, [activeSource, guardAttachments]);
+  }, [activeSource, guardAttachments, switchEnvironment, projectPath]);
 
   const handleCopy = useCallback(async (entry: HistoryEntry) => {
     await guardAttachments(entry, async () => {
       try {
-        const curl = buildCurlForEntry(entry, projectPath ?? undefined);
+        const { curl, missingEnvironment } = await buildCopyCurl(entry, projectPath ?? undefined, activeSource ?? undefined, buildCurlForEntry);
         await navigator.clipboard.writeText(curl);
+        if (missingEnvironment) {
+          toast.warning(`"${missingEnvironment}", the environment this request ran in, no longer exists. Its variables were left as names.`);
+        }
         setCopied(entry.id);
         setTimeout(() => setCopied(null), 1500);
       } catch { }
     });
-  }, [guardAttachments]);
+  }, [activeSource, guardAttachments, projectPath]);
 
   const handleClear = useCallback(async () => {
     if (!activeSource) return;
@@ -864,8 +877,18 @@ export const HistorySidebar: React.FC = () => {
       for (const entry of dayEntries) {
         const adapter = historyAdapterRegistry.get(getEntryPluginId(entry));
         if (!adapter?.exportToVoid) continue;
-        const markdown = await adapter.exportToVoid(entry);
+        // The adapter only knows headers, so Basic auth with variables is added as its own block.
+        const { entry: withoutAuth, authNode } = takeBasicAuthNode(entry);
+        let markdown = await adapter.exportToVoid(withoutAuth);
         if (!markdown) continue;
+        if (authNode) {
+          const schema = getSchema([...voidenExtensions, ...useEditorEnhancementStore.getState().voidenExtensions]);
+          if (schema.nodes.auth) {
+            const authBlock = prosemirrorToMarkdown(JSON.stringify({ type: 'doc', content: [authNode] }), schema)
+              .replace(/^\s*---\n[\s\S]*?\n---\n/, ''); // the file already has a header
+            markdown = `${markdown.trimEnd()}\n\n${authBlock.trim()}\n`;
+          }
+        }
         const d = new Date(entry.timestamp);
         const timeStr = `${String(d.getHours()).padStart(2, '0')}-${String(d.getMinutes()).padStart(2, '0')}-${String(d.getSeconds()).padStart(2, '0')}`;
         const fileName = `${tabBasename}-${timeStr}.void`;

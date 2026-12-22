@@ -3,17 +3,104 @@
  *
  * pre-processing  (priority 50): captures the active tab's file path and project path,
  *   and starts looking up the commit the file is at while the request is in flight.
+ * request-compilation, pre-send (priority 1): note the variable values and environment in use,
+ *   so the entry can be saved with variable names instead of values.
  * post-processing (priority 50): asks the adapter registry which plugin owns this
  *   request, delegates entry building to it, then persists the result.
  *   Falls back to inline REST-API logic if no adapter is registered yet.
  */
 
-import { FileAttachmentMeta, HistoryEntry, HistoryGitInfo } from './types';
+import { FileAttachmentMeta, HistoryEntry, HistoryEnvironment, HistoryGitInfo } from './types';
 import { useHistoryStore } from './historyStore';
 import { appendToHistory } from './historyManager';
 import { historyAdapterRegistry } from './adapterRegistry';
 import { captureFileRevision } from './fileRevision';
+import { captureEnvironment } from './replayEnvironment';
+import { VariableNames, hidePlaceholders, showPlaceholders } from './variableNames';
+import { PipelineStage } from '@/core/request-engine/pipeline/types';
 import { stringifyJsonSafe } from '@/core/request-engine/parseJsonSafe';
+
+/** What is noted about a request while it is prepared, for saving its entry once the response is in. */
+interface PreparedNotes {
+  names: VariableNames;
+  env?: HistoryEnvironment;
+  /** The URL as written, to tell sessions of one file apart. */
+  url?: string;
+}
+
+/** Kept per request: requests can overlap, and a prepared request is not always sent. */
+const preparedNotes = new WeakMap<object, PreparedNotes>();
+
+/** WebSocket and gRPC sessions are saved when they end, long after the request. Kept by file, newest first. */
+const sessionNotes = new Map<string, PreparedNotes[]>();
+const MAX_SESSIONS_PER_FILE = 10;
+
+async function isHistoryEnabled(): Promise<boolean> {
+  const settings = await (window as any).electron?.userSettings?.get();
+  return !!settings?.history?.enabled;
+}
+
+/** Stage 2 hook. Runs before {{process.*}} is filled in, and is the only stage that is given the auth settings. */
+export async function compilationHistoryHook(context: any): Promise<void> {
+  const { requestState, auth } = context;
+  if (!requestState || !(await isHistoryEnabled())) return;
+  const names = new VariableNames();
+  names.collect(requestState);
+  names.collectAuth(auth);
+  preparedNotes.set(requestState, { names, url: requestState.url });
+  await Promise.all([names.readRuntimeValues(), names.readBasicAuth(variablesFile(requestState))]);
+}
+
+/** The file whose folder .env values the request uses. */
+const variablesFile = (requestState: any): string | null => requestState.metadata?.requestFilePath ?? cachedFilePath;
+
+/** Notes the values and environment in use right now. */
+async function readNotes(notes: PreparedNotes, requestState: any): Promise<void> {
+  notes.names.collect(requestState);
+  const [env] = await Promise.all([
+    captureEnvironment(),
+    notes.names.readRuntimeValues(),
+    notes.names.readEnvironmentValues(variablesFile(requestState)),
+  ]);
+  notes.env = env;
+}
+
+/** Stage 5 hook, the last one before sending: notes the values and environment the request goes out with. */
+export async function preSendHistoryHook(context: any): Promise<void> {
+  const { requestState } = context;
+  const notes = preparedNotes.get(requestState);
+  if (!notes) return;
+  await readNotes(notes, requestState);
+  const file = variablesFile(requestState);
+  if (file && savesOwnHistory(requestState.protocolType)) {
+    sessionNotes.set(file, [notes, ...(sessionNotes.get(file) ?? [])].slice(0, MAX_SESSIONS_PER_FILE));
+  }
+}
+
+/** Puts variable names into the entry of a WebSocket or gRPC session, and adds the environment it ran in. */
+export async function nameSessionValues(entry: HistoryEntry, filePath: string): Promise<HistoryEntry> {
+  const candidates = (sessionNotes.get(filePath) ?? []).map((notes) => ({ notes, entry: notes.names.restore(entry) }));
+  // The right notes turn the URL back into what was written. Query parameters may have been added to it.
+  const match = candidates.find(({ notes, entry: named }) => {
+    const url = (named.requestState as any)?.url ?? named.request?.url ?? '';
+    return !!notes.url && url.startsWith(notes.url);
+  }) ?? candidates[0];
+  if (!match) {
+    const env = entry.env ?? await captureEnvironment();
+    return env ? { ...entry, env } : entry;
+  }
+  return match.notes.env ? { ...match.entry, env: match.notes.env } : match.entry;
+}
+
+/** Registers every history hook. Pre-send runs before scripts, which can change variables. */
+export function registerHistoryHooks(registry: {
+  registerHook: (extensionId: string, stage: PipelineStage, handler: any, priority?: number) => void;
+}): void {
+  registry.registerHook('core-history', PipelineStage.PreProcessing, preProcessingHistoryHook, 50);
+  registry.registerHook('core-history', PipelineStage.RequestCompilation, compilationHistoryHook, 1);
+  registry.registerHook('core-history', PipelineStage.PreSend, preSendHistoryHook, 1);
+  registry.registerHook('core-history', PipelineStage.PostProcessing, postProcessingHistoryHook, 50);
+}
 
 /** Cached between pre-processing and post-processing within a single request */
 let cachedFilePath: string | null = null;
@@ -69,12 +156,18 @@ async function settleGitLookup(
  * and the importCurl function without needing the plugin context in React components.
  */
 export let getProjectPathFn: (() => Promise<string | null>) | null = null;
-export let importCurlFn: ((title: string, curl: string) => Promise<void>) | null = null;
+export interface ImportCurlOptions {
+  /** Resolve the new tab's folder .env variables as this file does. */
+  variablesFrom?: string;
+  /** Block to add after the imported request. */
+  authNode?: any;
+}
+export let importCurlFn: ((title: string, curl: string, options?: ImportCurlOptions) => Promise<void>) | null = null;
 export let importVoidMarkdownFn: ((title: string, markdown: string) => Promise<void>) | null = null;
 
 export function initHistoryContext(
   getProjectPath: () => Promise<string | null>,
-  importCurl: (title: string, curl: string) => Promise<void>,
+  importCurl: (title: string, curl: string, options?: ImportCurlOptions) => Promise<void>,
   importVoidMarkdown?: (title: string, markdown: string) => Promise<void>,
 ) {
   getProjectPathFn = getProjectPath;
@@ -145,13 +238,14 @@ export async function postProcessingHistoryHook(context: any): Promise<void> {
     const retentionDays = Math.min(90, Math.max(1, settings?.history?.retention_days ?? 2));
 
     const adapter = historyAdapterRegistry.findForContext(context);
+    const writtenRequest = hidePlaceholders(requestState);
 
     let entry: HistoryEntry;
 
     if (adapter) {
       // ── Adapter path: plugin owns serialisation ───────────────────────────
       // Inject projectPath so the adapter can resolve project-relative file paths
-      const pluginEntry = await adapter.captureEntry({ ...context, _projectPath: projectPath });
+      const pluginEntry = await adapter.captureEntry({ ...context, requestState: writtenRequest, _projectPath: projectPath });
 
       entry = {
         id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
@@ -166,8 +260,19 @@ export async function postProcessingHistoryHook(context: any): Promise<void> {
       };
     } else {
       // ── Fallback path: inline REST-API logic (no adapter registered yet) ──
-      entry = await buildFallbackEntry(requestState, responseState, projectPath);
+      entry = await buildFallbackEntry(writtenRequest, responseState, projectPath);
     }
+
+    entry = showPlaceholders(entry);
+    let notes = preparedNotes.get(requestState);
+    if (!notes) {
+      // History was turned on, or the request object replaced, after the request was prepared.
+      notes = { names: new VariableNames() };
+      await readNotes(notes, { ...requestState, metadata: { requestFilePath: filePath } });
+    }
+    entry = notes.names.restore(entry);
+    if (notes.env) entry.env = notes.env;
+    if (!filePath && requestState.metadata?.requestFilePath) entry.variablesFrom = requestState.metadata.requestFilePath;
 
     const git = await settleGitLookup(gitLookup);
     if (git) entry.git = git;

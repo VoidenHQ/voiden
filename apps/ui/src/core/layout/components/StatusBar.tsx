@@ -19,6 +19,8 @@ import { toast } from "@/core/components/ui/sonner";
 import { usePluginStore } from "@/plugins";
 import type { StatusBarItem } from "@voiden/sdk/ui";
 import { matchesShortcut, getShortcutLabel } from "@/core/shortcuts";
+import { VimStatus } from "@/core/editors/vim/VimStatus";
+import { useVimSetting } from "@/core/editors/vim/useVimSetting";
 
 const handleExternalLink = (url: string) => (e: React.MouseEvent) => {
   e.preventDefault();
@@ -253,6 +255,7 @@ export const StatusBar = ({
   toggleRight,
 }: StatusBarProps) => {
   const { settings } = useSettings();
+  useVimSetting(settings?.editor?.vim_mode);
   const { position: responsePanelPosition } = useResponsePanelPosition();
   const { openBottomPanel, bottomPanelRef, setBottomActiveView } = usePanelStore();
   const bottomActiveView = usePanelStore((state) => state.bottomActiveView);
@@ -485,6 +488,9 @@ export const StatusBar = ({
             <span>Compare</span>
           </button>
         </Tip>
+
+        {/* Vim mode: shows which mode is active (display only; turn Vim on or off in Settings) */}
+        <VimStatus />
 
         {/* Plugin Status Bar Items (Left) */}
         {leftItems.map((item) => (

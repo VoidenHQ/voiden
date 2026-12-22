@@ -78,7 +78,8 @@ import { voidenExtensions as coreVoidenExtensions } from "@/core/editors/voiden/
 import { registerCustomVariableHighlighter, type CustomVariableHighlighterRule } from "@/core/editors/voiden/extensions/environmentHighlighter";
 import { expandLinkedBlocksInDoc } from "@/core/editors/voiden/utils/expandLinkedBlocks";
 import { useResponseStore } from "@/core/request-engine/stores/responseStore";
-import { replaceProcessVariablesInText } from "@/core/request-engine/runtimeVariables";
+import { replaceProcessVariablesInText, applyProcessVariables, evaluateCaptures, loadProcessVariables } from "@/core/request-engine/runtimeVariables";
+import { listVoidFiles, listFileRequests, prepareRequestFromFile, resolveProjectPath } from "@/core/request-engine/requestCatalog";
 import { hookRegistry, PipelineStage } from "@/core/request-engine/pipeline";
 import { clearHelpRegistry } from "@/core/help/helpRegistry";
 export type VoidBuilderHelpers = {
@@ -546,9 +547,10 @@ const exposedHelpers: Record<string, PluginHelpers> = {};
 
 // Global registry for linkable node types (for external file linking)
 // Core node types that are always linkable (not owned by any plugin)
-const coreLinkableNodeTypes = ['runtime-variables', 'paragraph', 'heading', 'codeBlock', 'blockquote'];
+const coreLinkableNodeTypes = ['runtime-variables', 'data', 'paragraph', 'heading', 'codeBlock', 'blockquote'];
 const coreNodeDisplayNames: Record<string, string> = {
   'runtime-variables': 'Runtime Variables',
+  data: 'Data',
   paragraph: 'Paragraph',
   heading: 'Heading',
   codeBlock: 'Code Block',
@@ -645,6 +647,11 @@ const coreBlockOutlineMeta: Record<string, BlockOutlineMeta> = {
     icon: "Variable",
     docsUrl: "https://docs.voiden.md/docs/core-features-section/variables/runtime-variables",
   },
+  data: {
+    label: "Data",
+    icon: "Table",
+    getPreview: (attrs) => (typeof attrs.source === "string" ? attrs.source : undefined),
+  },
 };
 
 // Core (non-plugin) block help content — registered the same way a plugin
@@ -732,7 +739,8 @@ if (typeof window !== 'undefined') {
     "@/core/request-engine/getRequestFromJson": { getTable, parseAuthNode, buildHeadersWithCookies, findNode, findNodes, createNewRequestObject, getRequest },
     "@/core/request-engine/stores/responseStore": { useResponseStore },
     "@/core/request-engine/requestOrchestrator": { requestOrchestrator },
-    "@/core/request-engine/runtimeVariables": { replaceProcessVariablesInText },
+    "@/core/request-engine/runtimeVariables": { replaceProcessVariablesInText, applyProcessVariables, evaluateCaptures, loadProcessVariables },
+    "@/core/request-engine/requestCatalog": { listVoidFiles, listFileRequests, prepareRequestFromFile, resolveProjectPath },
     "@/core/request-engine/pipeline": { hookRegistry, PipelineStage },
     "@/core/history/adapterRegistry": { historyAdapterRegistry },
     "@/core/stores/panelStore": { usePanelStore },
@@ -1322,7 +1330,7 @@ export const createPlugin = (
           const settings = await (window as any).electron?.userSettings?.get();
           if (settings?.history?.enabled === false) return;
           const retentionDays = Math.min(90, Math.max(1, settings?.history?.retention_days ?? 2));
-          const entry: HistoryEntry = {
+          let entry: HistoryEntry = {
             id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
             timestamp: Date.now(),
             source: extensionId,
@@ -1330,6 +1338,8 @@ export const createPlugin = (
           };
           // Plugins save when a session ends (WebSocket, gRPC), so this is the file's commit at that point.
           entry.git ??= await captureFileRevision(filePath);
+          const { nameSessionValues } = await import('@/core/history/pipelineHooks');
+          entry = await nameSessionValues(entry, filePath);
           const updated = await appendToHistory(projectPath, filePath, entry, retentionDays);
           const store = useHistoryStore.getState();
           if (store.currentFilePath === filePath) {
@@ -1655,8 +1665,8 @@ export const getPlugins = async () => {
 
   // ── Core history (not a plugin — registered here so it survives plugin reloads) ──
   {
-    const { hookRegistry: hr, PipelineStage } = await import('@/core/request-engine/pipeline');
-    const { preProcessingHistoryHook, postProcessingHistoryHook, initHistoryContext } = await import('@/core/history/pipelineHooks');
+    const { hookRegistry: hr } = await import('@/core/request-engine/pipeline');
+    const { registerHistoryHooks, initHistoryContext } = await import('@/core/history/pipelineHooks');
 
     hr.unregisterExtension('core-history');
 
@@ -1669,12 +1679,12 @@ export const getPlugins = async () => {
         const settings = await (window as any).electron?.userSettings?.get();
         return settings?.projects?.default_directory || null;
       },
-      async (title: string, curlString: string) => {
+      async (title: string, curlString: string, { variablesFrom, authNode } = {}) => {
         const tabId = crypto.randomUUID();
         const tabTitle = title.endsWith('.void') ? title : `${title}.void`;
         const emptyDoc = JSON.stringify({ type: 'doc', content: [] });
         await window.electron?.autosave?.save(tabId, emptyDoc);
-        await window.electron?.state.addPanelTab('main', { id: tabId, type: 'document', title: tabTitle, source: null });
+        await window.electron?.state.addPanelTab('main', { id: tabId, type: 'document', title: tabTitle, source: null, ...(variablesFrom ? { variablesFrom } : {}) });
         await window.electron?.state.activatePanelTab('main', tabId);
         const qc = getQueryClient();
         qc.invalidateQueries({ queryKey: ['panel:tabs'], exact: false });
@@ -1689,6 +1699,9 @@ export const getPlugins = async () => {
               if (handled) break;
             }
             if (!handled) pasteOrchestrator.handlePatternText(editor.view, curlString);
+            if (authNode && editor.schema.nodes.auth) {
+              editor.commands.insertContentAt(editor.state.doc.content.size, authNode);
+            }
             // Importing replaces the whole document, which leaves everything
             // selected — put the cursor at the start instead.
             editor.commands.focus('start');
@@ -1718,8 +1731,7 @@ export const getPlugins = async () => {
       },
     );
 
-    hr.registerHook('core-history', PipelineStage.PreProcessing, preProcessingHistoryHook, 50);
-    hr.registerHook('core-history', PipelineStage.PostProcessing, postProcessingHistoryHook, 50);
+    registerHistoryHooks(hr);
   }
 
   const extensions = getQueryClient().getQueryData(["extensions"]) as any[];

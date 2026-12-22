@@ -35,6 +35,10 @@ export async function executeRequestPipeline(
   const startTime = performance.now()
   const metadata: Record<string, any> = requestState.metadata ?? {}
   requestState.metadata = metadata // Ensure shared reference
+  // Lets post-processing hooks resolve {{...}} the way the adapter does
+  // (env, and {{data.<column>}} in a CLI data run) without window.electron.
+  const replaceVariables: ((text: string) => Promise<string>) | undefined =
+    ipcAdapter?.env?.replaceVariables ? (text: string) => ipcAdapter.env.replaceVariables(text) : undefined
 
   try {
     const url = requestState.url.toLowerCase()
@@ -161,7 +165,7 @@ export async function executeRequestPipeline(
       await _saveRuntimeVars(ipcAdapter, editor, requestState, responseState)
 
       await hookRegistry.executeHooks(PipelineStage.PostProcessing, {
-        requestState, responseState, metadata,
+        requestState, responseState, metadata, replaceVariables,
       })
 
       return {
@@ -200,7 +204,7 @@ export async function executeRequestPipeline(
     await _saveRuntimeVars(ipcAdapter, editor, requestState, responseState)
 
     await hookRegistry.executeHooks(PipelineStage.PostProcessing, {
-      requestState, responseState, metadata,
+      requestState, responseState, metadata, replaceVariables,
     })
 
     return {

@@ -1,4 +1,5 @@
 import { ipcMain, app, BrowserWindow } from 'electron';
+import { joinSafeSegment } from '../safePath';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -6,7 +7,7 @@ const pluginSettingsDir = () =>
   path.join(app.getPath('userData'), 'plugin-settings');
 
 function settingsFile(pluginId: string): string {
-  return path.join(pluginSettingsDir(), `${pluginId}.json`);
+  return joinSafeSegment(pluginSettingsDir(), pluginId, '.json');
 }
 
 function readSettings(pluginId: string): Record<string, unknown> {

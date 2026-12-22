@@ -20,20 +20,18 @@
 import { randomBytes } from 'crypto'
 import type { Response } from 'express'
 import type {
-  OAuthServerProvider,
-  AuthorizationParams,
-} from '@modelcontextprotocol/sdk/server/auth/provider.js'
-import type { OAuthRegisteredClientsStore } from '@modelcontextprotocol/sdk/server/auth/clients.js'
-import type { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js'
-import {
-  InvalidGrantError,
-  InvalidTokenError,
-} from '@modelcontextprotocol/sdk/server/auth/errors.js'
-import type {
   OAuthClientInformationFull,
   OAuthTokenRevocationRequest,
   OAuthTokens,
-} from '@modelcontextprotocol/sdk/shared/auth.js'
+} from '@modelcontextprotocol/server'
+import {
+  InvalidGrantError,
+  InvalidTokenError,
+  type AuthInfo,
+  type AuthorizationParams,
+  type OAuthRegisteredClientsStore,
+  type OAuthServerProvider,
+} from '@modelcontextprotocol/server-legacy/auth'
 import {
   getStoredClient,
   putStoredClient,
@@ -66,10 +64,18 @@ function escapeHtml(s: string): string {
  * there'd be nothing to see. The meta-refresh + inline script both navigate
  * to the same URL; the visible link is the fallback if both are blocked.
  */
-function renderAutoApprovePage(clientName: string, redirectUrl: string): string {
+export function renderAutoApprovePage(clientName: string, redirectUrl: string): string {
   const safeName = escapeHtml(clientName)
   const safeUrlAttr = escapeHtml(redirectUrl)
+  // JSON.stringify does not escape "<", so a redirect URI holding
+  // "</script><script>…" would end this script and start the attacker's.
+  // Escaping < > & and the JS line separators keeps it one string literal.
   const safeUrlJs = JSON.stringify(redirectUrl)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029')
   return `<!doctype html>
 <html>
 <head>
@@ -132,6 +138,10 @@ export class VoidenOAuthProvider implements OAuthServerProvider {
     const redirectUrl = new URL(params.redirectUri)
     redirectUrl.searchParams.set('code', code)
     if (params.state !== undefined) redirectUrl.searchParams.set('state', params.state)
+    // RFC 9207. The SDK's metadata promises this, and adds it itself only to a
+    // real redirect, not to the page below. Clients that check it refuse to
+    // sign in without it.
+    if (params.issuer) redirectUrl.searchParams.set('iss', params.issuer)
 
     res.status(200).type('html').send(renderAutoApprovePage(client.client_name ?? client.client_id, redirectUrl.toString()))
   }

@@ -1,6 +1,6 @@
 {
   "name": "@voiden/executors",
-  "version": "0.1.13",
+  "version": "0.1.15",
   "description": "Shared protocol executors for Voiden — REST, WebSocket, gRPC, MCP",
   "type": "module",
   "license": "MIT",
@@ -13,7 +13,7 @@
     "access": "public"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "exports": {
     ".": {
@@ -33,8 +33,9 @@
   },
   "dependencies": {
     "@grpc/grpc-js": "^1.10.0",
-    "@modelcontextprotocol/sdk": "^1.32.1",
+    "@modelcontextprotocol/client": "^2.6.0",
     "mime-types": "^2.1.35",
+    "tough-cookie": "^6.0.0",
     "ws": "^8.17.0",
     "yaml": "^2.4.2"
   },

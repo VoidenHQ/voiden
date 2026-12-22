@@ -6,6 +6,7 @@ export type { McpOperation, McpRequest, McpOperationResult } from './mcp.js'
 export { executeMcpOperation } from './mcp.js'
 
 export type { SecureRequestAdapter, SecureHandoffResult, SecureHttpResult, SecureRequestResult } from './secureRequest.js'
+export { describeRequestError } from './requestError.js'
 export { executeSecureRequest, tlsOverride, hasHttpHeader, deleteHttpHeader, addDefaultHttpHeaders, getFileMimeType } from './secureRequest.js'
 
 export {
@@ -37,6 +38,11 @@ export {
 
 export type { RequestAuth, ExecutorAuthType, PreparedAuth } from './auth/index.js'
 export { EXECUTOR_AUTH_TYPES, isExecutorAuth } from './auth/index.js'
+
+export type { StoredCookie, CookiePair, CookieJarAdapter, CookieOperation, SameSiteContext } from './cookies/jar.js'
+export { MemoryJar, matchCookies, storeResponseCookies, applyCookieOperations } from './cookies/jar.js'
+export type { CookieFile } from './cookies/fileStore.js'
+export { FileJar, COOKIES_FILE, cookieEnvironmentKey, readCookieFile, writeCookieFile, setCookieJarEnabled } from './cookies/fileStore.js'
 
 export * from './pipeline/index.js'
 
@@ -76,3 +82,42 @@ export {
 } from './mcpInstall.js'
 
 export { MCP_SKILL_MARKDOWN } from './skillContent.js'
+
+export type {
+  ScriptKeyValueItem,
+  ScriptHeadersInput,
+  ScriptSendRequestOptions,
+  ScriptResponseCookie,
+  ScriptResponse,
+} from './scriptRequest.js'
+export {
+  normalizeScriptKeyValueList,
+  parseSetCookieHeaders,
+  normalizeScriptRequest,
+  toScriptResponse,
+  executeScriptRequest,
+} from './scriptRequest.js'
+
+export type { IterationRow, IterationDataFormat } from './iterationData.js'
+export {
+  iterationDataFormat,
+  parseIterationData,
+  parseCsvIterationData,
+  parseJsonIterationData,
+  parseYamlIterationData,
+  resolveDataVariables,
+} from './iterationData.js'
+export type { DataBlockAttrs, DataRowContext } from './dataBlock.js'
+export {
+  DATA_BLOCK_TYPE,
+  findDataBlock,
+  resolveDataSourcePath,
+  loadIterationData,
+  loadIterationDataAsync,
+  dataColumns,
+  previewRowIndex,
+  dataRowContext,
+} from './dataBlock.js'
+
+export type { OpenApiExportFile, OpenApiExportOptions, OpenApiExportResult, OpenApiExportWarning } from './openapiExport.js'
+export { exportOpenApi } from './openapiExport.js'

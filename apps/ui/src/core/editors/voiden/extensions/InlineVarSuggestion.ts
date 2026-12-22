@@ -6,9 +6,12 @@ const pluginKey = new PluginKey<{ ghost: string; insertAt: number } | null>('inl
 
 let envKeys: string[] = []
 let processKeys: string[] = []
+let dataKeys: string[] = []
 
 export function updateInlineEnvKeys(keys: string[]) { envKeys = keys }
 export function updateInlineProcessKeys(keys: string[]) { processKeys = keys }
+/** The columns of the open file's data block, for `{{data.` completion. */
+export function updateInlineDataKeys(keys: string[]) { dataKeys = keys }
 
 /**
  * Given text before the cursor, returns the best matching ghost text
@@ -20,6 +23,21 @@ function computeGhost(textBefore: string, cursorPos: number): { ghost: string; i
   if (processMatch) {
     const partial = processMatch[1]
     const match = processKeys.find(
+      k => k.toLowerCase().startsWith(partial.toLowerCase()) && k.toLowerCase() !== partial.toLowerCase()
+    )
+    if (match) {
+      const remaining = match.slice(partial.length)
+      const ghost = remaining + (textBefore.endsWith('}}') ? '' : '}}')
+      return { ghost, insertAt: cursorPos }
+    }
+    return null
+  }
+
+  // {{data.PARTIAL  →  columns of the file's data block
+  const dataMatch = textBefore.match(/\{\{data\.([\w-]*)$/)
+  if (dataMatch) {
+    const partial = dataMatch[1]
+    const match = dataKeys.find(
       k => k.toLowerCase().startsWith(partial.toLowerCase()) && k.toLowerCase() !== partial.toLowerCase()
     )
     if (match) {

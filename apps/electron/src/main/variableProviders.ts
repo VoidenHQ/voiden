@@ -40,7 +40,7 @@ interface RegisteredProvider {
 
 const NAMESPACE_REGEX = /^[A-Za-z][A-Za-z0-9_-]*$/;
 // Prefixes core already gives a meaning to.
-const RESERVED_NAMESPACES = new Set(["process", "env"]);
+const RESERVED_NAMESPACES = new Set(["process", "env", "data"]);
 
 const VARIABLE_REFERENCE_REGEX = /\{\{([^}]+)\}\}/g;
 

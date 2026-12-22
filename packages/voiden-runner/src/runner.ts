@@ -28,7 +28,9 @@ import {
   resolveLinkedFiles,
 } from '@voiden/executors'
 import type { PipelineResponse, LinkedBlockResolver } from '@voiden/executors'
-import { createCliElectron } from './cliElectron.js'
+import { MemoryJar, type FileJar } from '@voiden/executors'
+import { createCliElectron, createCliScriptSendRequest, type CookieRow } from './cliElectron.js'
+import type { CliNetworkOptions } from './dispatcher.js'
 import { loadEnabledPlugins } from './plugins/loader.js'
 import { getInstalledPluginInfo } from './plugins/versionInfo.js'
 import { normalizeBlocks } from './blockSchemaRegistry.js'
@@ -206,7 +208,32 @@ function blocksToDoc(blocks: any[]): any {
   return { type: 'doc', content: blocks }
 }
 
+/** The header or query name of an API key auth block. It is user-chosen (`X-Acme`), so output masking cannot guess it. */
+export function apiKeyNames(blocks: any[], env: Record<string, string>, runtimeVars: Record<string, any>): string[] | undefined {
+  const auth = blocks.filter((b: any) => b.type === 'auth' && b.attrs?.authType === 'apiKey')
+  const names = tableRows(auth, 'auth')
+    .filter((row) => row.key === 'key' && row.value)
+    .map((row) => fillVarsForDisplay(row.value, env, runtimeVars))
+  return names.length ? names : undefined
+}
+
 // ─── PipelineResponse → RunResult ────────────────────────────────────────────
+
+/**
+ * Fill {{KEY}} / {{process.KEY}} in a raw block value for display only, so a
+ * request that failed before the pipeline resolved it (e.g. connection refused)
+ * shows the URL it actually tried. Unknown keys stay as {{KEY}}, which still
+ * points at a missing variable.
+ */
+function fillVarsForDisplay(text: string, env: Record<string, string>, runtimeVars: Record<string, any>): string {
+  return text.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (match, key: string) => {
+    if (key.startsWith('process.')) {
+      const v = runtimeVars[key.slice('process.'.length)]
+      return v === undefined ? match : String(v)
+    }
+    return env[key] ?? match
+  })
+}
 
 function toRunResult(response: PipelineResponse, url: string, startMs: number): RunResult {
   const durationMs = response.elapsedTime ?? (Date.now() - startMs)
@@ -243,8 +270,18 @@ function toRunResult(response: PipelineResponse, url: string, startMs: number): 
   const protocol = response.protocol ?? 'rest'
   const isHttpLike = protocol === 'rest' || protocol === 'http' || protocol === 'https'
   const statusCode = response.statusCode ?? 0
-  const success = !response.error && (
-    isHttpLike ? (statusCode >= 200 && statusCode < 400) : statusCode > 0
+  // When the request has assertions (from simple-assertions or script
+  // voiden.assert), they decide: an expected 404 with passing assertions
+  // passes, and a 200 with a failing assertion fails. Without assertions,
+  // fall back to the status code. A transport error always fails.
+  const entries: any[] = Array.isArray(response.metadata?.reportEntries) ? response.metadata.reportEntries : []
+  const checks: Array<{ passed?: unknown }> = entries.filter(e => typeof e?.passed === 'boolean')
+  const scriptCrashed = entries.some(e =>
+    e?.type === 'log' && e?.level === 'error' && /^Script error:/.test(String(e?.message ?? '')))
+  const success = !response.error && !scriptCrashed && (
+    checks.length > 0
+      ? checks.every(e => e.passed === true)
+      : isHttpLike ? (statusCode >= 200 && statusCode < 400) : statusCode > 0
   )
 
   const result: RunResult = {
@@ -272,8 +309,43 @@ function toRunResult(response: PipelineResponse, url: string, startMs: number): 
 
 // ─── Public API ───────────────────────────────────────────────────────────────
 
+/** The place of a data row in its run, for scripts (`voiden.iteration`). */
+export interface IterationInfo {
+  /** The row's position, counting from 1. */
+  index: number
+  /** How many rows the run has. */
+  total: number
+  /** The row's label (its `name` or `__name__` column). */
+  name?: string
+}
+
+/**
+ * What a script reads as `voiden.iteration` in a data-driven run: the row's position and label
+ * plus a copy of its values. `undefined` when the run has no data row.
+ */
+export function scriptIteration(
+  iteration: IterationInfo | undefined,
+  data: Record<string, string> | undefined,
+): { index: number; total: number; name?: string; data: Record<string, string> } | undefined {
+  if (!iteration) return undefined
+  return {
+    index: iteration.index,
+    total: iteration.total,
+    ...(iteration.name ? { name: iteration.name } : {}),
+    data: { ...(data ?? {}) },
+  }
+}
+
 export interface RunOptions {
   env?:         Record<string, string>
+  /**
+   * The current data row's values (run --data), resolved as {{data.<column>}}.
+   * Kept apart from `env`: they don't override env variables, and scripts'
+   * voiden.env.get() doesn't see them.
+   */
+  data?:        Record<string, string>
+  /** Where the current data row sits in its run: scripts read it, with `data`, as `voiden.iteration`. */
+  iteration?:   IterationInfo
   verbose?:     boolean
   skipPlugins?: ReadonlySet<string>
   /** Shared in-memory runtime variables map ({{process.xxx}}). Mutated in place after each section. */
@@ -293,6 +365,47 @@ export interface RunOptions {
    * already resolved for this same command.
    */
   projectRoot?: string
+  /** Optional CLI proxy, TLS verification, and timeout configuration. */
+  network?: CliNetworkOptions
+  /**
+   * Cookies to send and store. Omit for a jar in memory that lives as long as `runtimeVars`
+   * does; pass false to send and store none.
+   */
+  cookieJar?: FileJar | MemoryJar | false
+}
+
+/** One in-memory jar per runtime-variables map, so cookies travel where variables do. */
+const memoryJars = new WeakMap<object, MemoryJar>()
+
+function memoryJarFor(runtimeVars: object): MemoryJar {
+  let jar = memoryJars.get(runtimeVars)
+  if (!jar) memoryJars.set(runtimeVars, jar = new MemoryJar())
+  return jar
+}
+
+/** The rows of a section's two-column table block (cookies-table, options-table). */
+function tableRows(blocks: any[], type: string): CookieRow[] {
+  const text = (node: any): string => node?.text ?? (node?.content ?? []).map(text).join('')
+  return blocks
+    .filter((block) => block.type === type)
+    .flatMap((block) => block.content ?? [])
+    .flatMap((table: any) => table.content ?? [])
+    .map((row: any) => {
+      const [key = '', value = ''] = (row.content ?? []).map((cell: any) => text(cell).trim())
+      return {
+        key,
+        value,
+        enabled: row.attrs?.disabled !== true,
+        omitIfUnresolved: row.attrs?.omitIfUnresolved === true,
+      }
+    })
+    .filter((row) => row.key && row.enabled)
+}
+
+/** `cookie_jar: false` in a section's options table. */
+function cookieJarTurnedOff(blocks: any[]): boolean {
+  return tableRows(blocks, 'options-table')
+    .some((row) => row.key === 'cookie_jar' && row.value.toLowerCase() === 'false')
 }
 
 export interface SectionResult {
@@ -370,7 +483,7 @@ export async function runVoidFile(
   // {{process.xxx}}, and projectRoot so a binary/multipart file field's
   // stored path (which can use the app's own legacy leading-slash
   // project-relative convention) resolves the same way the app itself does.
-  const ipcAdapter = createCliElectron(env, runtimeVars, options.projectRoot)
+  const cookieJar = options.cookieJar === false ? undefined : options.cookieJar ?? memoryJarFor(runtimeVars)
 
   const results: SectionResult[] = []
 
@@ -387,16 +500,25 @@ export async function runVoidFile(
     const doc    = blocksToDoc(normalizedBlocks)
     const editor = { getJSON: () => doc }
 
-    // 3. Inject CLI env + runtime vars so scripting hooks can access them via
-    //    editor.__cliEnv  (→ voiden.env.get)
-    //    editor.__cliVars (→ voiden.variables.get/set — mutating this mutates runtimeVars)
-    ;(editor as any).__cliEnv  = env
-    ;(editor as any).__cliVars = runtimeVars   // shared reference — mutations propagate
+    // 3. Inject CLI env + runtime vars + script sub-request helper so scripting hooks
+    //    can access them via editor.__cliEnv, editor.__cliVars, and editor.__cliSendRequest.
+    ;(editor as any).__cliEnv         = env
+    ;(editor as any).__cliVars        = runtimeVars   // shared reference — mutations propagate
+    ;(editor as any).__cliCookies     = cookieJar     // → voiden.cookies in scripts
+    ;(editor as any).__cliIteration   = scriptIteration(options.iteration, options.data) // → voiden.iteration in scripts
+    const requestJar = cookieJarTurnedOff(normalizedBlocks) ? undefined : cookieJar
+    // Script sub-requests share the section's jar, so a login made with voiden.sendRequest()
+    // reaches the request itself, and `cookie_jar: false` turns both off.
+    ;(editor as any).__cliSendRequest = createCliScriptSendRequest(env, runtimeVars, options.projectRoot, options.network, requestJar)
+    // The data row goes to the request so {{data.xxx}} resolves wherever {{KEY}} does. Script
+    // sub-requests (voiden.sendRequest) don't get it: scripts read it through voiden.iteration.
+    const ipcAdapter = createCliElectron(env, runtimeVars, options.projectRoot, options.network, requestJar, tableRows(normalizedBlocks, 'cookies-table'), options.data)
 
     // Extract raw request info before executing — used to populate failure
     // results when the pipeline catches the error internally (e.g. unresolved
     // {{KEY}} → invalid URL → fetch fails before requestMeta is populated).
     const raw = extractRawRequest(normalizedBlocks)
+    const secretNames = apiKeyNames(normalizedBlocks, env, runtimeVars)
 
     // 4. Run the full pipeline via the shared orchestrator.
     //    The pipeline executor catches network errors internally and returns a
@@ -410,8 +532,9 @@ export async function runVoidFile(
         label: section.label,
         result: {
           protocol:       'rest',
+          secretNames,
           method:         raw.method,
-          url:            raw.url,
+          url:            fillVarsForDisplay(raw.url, env, runtimeVars),
           success:        false,
           durationMs:     Date.now() - startMs,
           error:          err?.message ?? String(err),
@@ -423,11 +546,12 @@ export async function runVoidFile(
     }
 
     const runResult = toRunResult(response, response.url ?? '', startMs)
+    if (secretNames) runResult.secretNames = secretNames
 
     // If the request failed before it was sent (empty URL / no requestMeta),
     // fill in the raw block values so the CLI can show what was attempted.
     if (!runResult.success && !runResult.url && raw.url) {
-      runResult.url    = raw.url
+      runResult.url    = fillVarsForDisplay(raw.url, env, runtimeVars)
       runResult.method = runResult.method ?? raw.method
       if (!runResult.requestHeaders && Object.keys(raw.headers).length) {
         runResult.requestHeaders = raw.headers

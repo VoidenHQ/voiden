@@ -490,7 +490,11 @@ declare global {
           comment: string,
           variables: [{ key: string; value: Record<string, string> }],
         ) => Promise<void>;
-        replaceVariables: (text: string, requestFilePath?: string) => Promise<string>;
+        replaceVariables: (
+          text: string,
+          requestFilePath?: string,
+          environment?: { name: string; profile: string },
+        ) => Promise<string>;
         forRequest: (requestFilePath: string) => Promise<Record<string, string>>;
         getKeys: (requestFilePath?: string) => Promise<string[]>;
         getYamlTrees: (profile?: string) => Promise<{
@@ -521,6 +525,18 @@ declare global {
       };
       fileLink: {
         exists: (absolutePath: string) => Promise<boolean>;
+      };
+      dataBlock: {
+        /** Reads a data block's file with the runner's parser; `source` is project-relative. */
+        load: (
+          voidFilePath: string | undefined,
+          source: string,
+          limit?: number,
+          offset?: number,
+        ) => Promise<
+          | { ok: true; path: string; total: number; columns: string[]; rows: { name?: string; values: Record<string, string> }[] }
+          | { ok: false; error: string }
+        >;
       };
       clientCertificates: {
         list: () => Promise<

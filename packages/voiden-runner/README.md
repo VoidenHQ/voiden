@@ -18,8 +18,10 @@ GitHub Actions, GitLab CI, Docker, and more.
   - [session](#session)
   - [report](#report)
   - [plugin](#plugin)
+  - [export openapi](#export-openapi)
 - [Environment variables](#environment-variables)
 - [Runtime variables](#runtime-variables)
+- [Data-driven runs](#data-driven-runs)
 - [Sessions & Persistence](#sessions--persistence)
 - [Plugins](#plugins)
   - [voiden-scripting](#voiden-scripting)
@@ -28,7 +30,7 @@ GitHub Actions, GitLab CI, Docker, and more.
   - [voiden-advanced-auth](#voiden-advanced-auth)
   - [voiden-graphql](#voiden-graphql)
 - [Output formats](#output-formats)
-- [Reports — CSV, JSON, and email](#reports--csv-json-and-email)
+- [Reports — CSV, JUnit, HTML, JSON, and email](#reports--csv-junit-html-json-and-email)
 - [Exit codes](#exit-codes)
 - [CI/CD](#cicd)
 - [Supported protocols](#supported-protocols)
@@ -59,6 +61,9 @@ voiden-runner run ./requests/ --env .env.staging
 
 # Stop on first failure (CI-friendly)
 voiden-runner run ./tests/ --env .env.ci --stop-on-failure
+
+# Run every file once per row of a data file
+voiden-runner run ./tests/ --env .env.ci --data users.csv
 
 # Send an email report (no attachment required — HTML includes all details)
 voiden-runner run ./tests/ \
@@ -91,6 +96,7 @@ voiden-runner run <paths...> [options]
 |---|---|
 | `-e, --env <path>` | Standard `.env` file (`KEY=VALUE`) — merged on top of system env |
 | `--env-var <k=v>` | Individual environment variable override (can be used multiple times) |
+| `--data <file>` | Run every file once per row of a `.csv`, `.json` or `.yaml` data file, with that row's columns available as `{{data.<column>}}` — see [Data-driven runs](#data-driven-runs) |
 | `--bail` | Stop on first failure, exit 1 |
 | `--stop-on-failure` | Alias for `--bail` (shell `set -e` friendly) |
 | `--fail-on-error` | Run all files first, then exit 1 if any failed |
@@ -101,6 +107,8 @@ voiden-runner run <paths...> [options]
 | `--no-session` | Completely stateless run — no variables are loaded from disk, shared between files, or saved |
 | `--output-json <file>` | Write the full result object to a JSON file (also attached to email if `--mail` is used) |
 | `--csv <path>` | Export full report to a CSV file. Use `.` for the current directory (auto-generates filename) |
+| `--junit <path>` | Export a JUnit XML report (one `<testsuite>` per file; no headers or bodies). Use `.` for the current directory (auto-generates filename) |
+| `--html <path>` | Export a standalone HTML report (same layout as the email report; includes headers and bodies). Use `.` for the current directory (auto-generates filename) |
 | `--mail` | Send HTML report to the address in `VOIDEN_MAIL_TO` env |
 | `--mail-to <address>` | Send HTML report to this email address |
 | `--mail-from <address>` | Sender address (default: `VOIDEN_MAIL_FROM` env) |
@@ -140,6 +148,8 @@ variables are preserved).
 |---|---|
 | `-e, --env <path>` | `.env` file for SMTP configuration |
 | `--csv <path>` | Export session results to a CSV file |
+| `--junit <path>` | Export session results as a JUnit XML report (one `<testsuite>` per file; no headers or bodies) |
+| `--html <path>` | Export session results as a standalone HTML report (includes headers and bodies) |
 | `--output-json <file>` | Write session results to a JSON file (also attached to email if `--mail` is used) |
 | `--mail` | Send HTML report to `VOIDEN_MAIL_TO` (attaches `--csv` and/or `--output-json` if provided) |
 | `--mail-to <address>` | Send HTML report to this address |
@@ -178,6 +188,31 @@ Community plugins must be installed before they can be enabled.
 | Flag | Description |
 |---|---|
 | `--all` | Disable all plugins (core and community). |
+
+### `export openapi`
+
+```
+voiden-runner export openapi [path] [-o <file>] [--format yaml|json] [--title <title>] [--api-version <version>]
+```
+
+Builds an OpenAPI 3.1 spec from every `.void` file under `path` (default: the current folder). Each REST request becomes an operation:
+
+- the URL's host, or a leading `{{variable}}` such as `{{baseUrl}}`, becomes a server; `{{name}}` in the path becomes a `{name}` path parameter
+- path, query and header tables become parameters (disabled rows are left out)
+- `json_body`, `xml_body`, multipart and form tables become the request body, with a schema inferred from the JSON example
+- bearer, basic, API key and OAuth 2 auth blocks become security schemes
+- saved `response` blocks become example responses
+- the top-level folder becomes the operation's tag
+
+Linked blocks are resolved the same way `run` resolves them. Requests OpenAPI can't express (WebSocket, gRPC, a path and method already exported by another file) are skipped with a warning on stderr, so `voiden-runner export openapi > openapi.yaml` stays a clean spec.
+
+| Flag | Description |
+|---|---|
+| `-o, --output <file>` | Write the spec to a file instead of stdout. A `.json` file name selects JSON. |
+| `-f, --format <format>` | `yaml` (default) or `json` |
+| `--title <title>` | `info.title` (default: `Voiden API`) |
+| `--api-version <version>` | `info.version` (default: `1.0.0`) |
+| `--project-root <dir>` | Root that linked blocks resolve against (default: the exported folder) |
 
 ---
 
@@ -315,6 +350,156 @@ voiden-runner run login.void get-profile.void --env .env
 
 The `token` and `userId` captured from `login.void` are automatically available
 in `get-profile.void`.
+
+---
+
+## Data-driven runs
+
+A data-driven run repeats requests once per row of a data file (`.csv`,
+`.json` or `.yaml`). Each row's columns are read as `{{data.<column>}}` in
+URLs, headers, query params, bodies and auth.
+
+### The `data` block
+
+The usual way is a `data` block in the `.void` file (type `/data` in the app
+and attach the file with `@`). `run` picks it up with no extra flag: every
+request in that file runs once per row, row by row, the same as **Run All** in
+the app. Files without a data block run once.
+
+```void
+---
+type: data
+attrs:
+  uid: …
+  source: data/users.csv   # relative to the project root (the directory you run from)
+  previewRow: 1            # the row a single Send uses in the app
+---
+```
+
+```bash
+voiden-runner run ./tests/ --env .env.ci
+```
+
+### `--data` as an override
+
+`--data <file>` replaces every file's own data block for that run, for example
+to run the same files against a staging data set in CI. Every `.void` file
+runs for row 1, then every file runs again for row 2, and so on.
+
+```bash
+voiden-runner run login.void get-profile.void --env .env.ci --data users.csv
+```
+
+```
+POST {{baseUrl}}/login
+{ "username": "{{data.username}}", "password": "{{data.password}}" }
+```
+
+### CSV
+
+The first line names the columns; every later line is one iteration.
+
+```csv
+name,username,password
+Alice,alice,s3cret
+Bob,bob,"pa,ss"
+```
+
+Standard CSV quoting applies: wrap a value in double quotes to include commas,
+line breaks or quotes (written twice, `""`). Blank lines, and lines whose
+values are all empty, are skipped. Every row must have as many values as the
+header has columns.
+
+A column called `name` (in any letter case) or `__name__` labels the row in
+the output: in the terminal and in the test names of the JUnit report. A `name` column is still a value too (`{{data.name}}`), while
+`__name__` is only a label, for when the label shouldn't be sent.
+
+### JSON
+
+An array with one object per iteration:
+
+```json
+[
+  { "name": "Alice", "username": "alice", "userId": 1, "active": true },
+  { "name": "Bob", "variables": { "username": "bob", "userId": 2, "active": false } },
+  { "name": "Carol", "enabled": false, "username": "carol", "userId": 3 }
+]
+```
+
+- `name` (or `__name__`) labels the row, as in CSV; `name` is also a value
+  unless the row keeps its values under `variables`.
+- A row shaped `{ "name", "variables": { … } }` takes its values from
+  `variables`.
+- A row with `"enabled": false` is skipped.
+- Values that aren't strings are written as JSON, so `{{data.userId}}`
+  becomes `1` and `{{data.active}}` becomes `true`.
+
+### YAML
+
+A `.yaml` or `.yml` file holds the same list as JSON, with the same rules:
+
+```yaml
+- name: Alice
+  username: alice
+  userId: 1
+- name: Bob
+  variables:
+    username: bob
+    userId: 2
+```
+
+### Reading the row in scripts
+
+Pre-request and post-response scripts can read the current row through
+`voiden.iteration` (needs the `voiden-scripting` plugin 1.3.0 or later):
+
+```js
+const { index, total, name, data } = voiden.iteration; // 1-based index
+voiden.request.url += `?user=${data.username}`;
+voiden.log(`row ${index}/${total}`);
+```
+
+Python gets `voiden.iteration.index / .total / .name / .data` and shell gets
+`voiden.iteration.index`, `.total`, `.name` and `voiden.iteration.get <column>`
+(also `VOIDEN_ITERATION_INDEX`, `_TOTAL` and `_NAME`). Values are strings, and
+`name` is missing when the row has none. Without a data run `voiden.iteration`
+is `undefined` (`None` in Python), so shared scripts keep working. It is
+read-only, and requests sent with `voiden.sendRequest()` don't get the row.
+
+### How it runs
+
+- Row values are only read as `{{data.<column>}}`. They never change the
+  environment, so `{{KEY}}`, `--env`, `--profile` and `--env-var` work exactly
+  as they do without `--data`.
+- A `{{data.<column>}}` the row doesn't have is reported as an unresolved
+  variable, and the request isn't sent.
+- Values are substituted as-is. Inside a JSON body, quote string values
+  yourself (`"username": "{{data.username}}"`).
+- Runtime variables captured in one iteration (`{{process.KEY}}`) are still
+  set in the next, the same way they carry over from file to file. With
+  `--no-session`, nothing carries over.
+- `--bail` / `--stop-on-failure` stops the whole run, including the
+  iterations that haven't started.
+- An iteration passes when every request in it succeeded.
+
+### Output
+
+The terminal output groups results under `Iteration 1/3`, `Iteration 2/3`, …
+headings, followed by the row's label when it has one (`Iteration 1/3 · Alice`),
+and the summary adds a line counting passed and failed iterations:
+
+```
+────────────────────────────────────────────────────────────────
+  Summary  6 requests  ·  5 passed  ·  1 failed  ·  842ms total
+           3 iterations  ·  2 passed  ·  1 failed
+────────────────────────────────────────────────────────────────
+```
+
+In `--json` / `--output-json` output each request has an `iteration` field
+(the 1-based row number) and `summary.iterations` holds
+`{ "total", "passed", "failed" }`. CSV reports get an `Iteration` column and
+email reports show the iteration on each request. Results saved to the
+session keep their iteration, so `report generate` shows it too.
 
 ---
 
@@ -578,7 +763,7 @@ Both flags can be combined — the JSON goes to stdout AND to a file simultaneou
 
 ---
 
-## Reports — CSV, JSON, and email
+## Reports — CSV, JUnit, HTML, JSON, and email
 
 ### CSV
 
@@ -594,6 +779,63 @@ CSV columns: `File`, `Protocol`, `Method`, `URL`, `Success`, `Status`,
 `StatusText`, `DurationMs`, `SizeBytes`, `Error`, `RequestHeaders`,
 `RequestBody`, `ResponseHeaders`, `ResponseBody`, `AssertionsPassed`,
 `AssertionsFailed`, `AssertionDetail`
+
+Results from a [`--data`](#data-driven-runs) run get an `Iteration` column
+right after `File`.
+
+### JUnit XML
+
+```bash
+# CI-friendly: one file per run
+voiden-runner run ./tests/ --junit ./results/junit.xml
+
+# Write to a directory (auto-generates filename: voiden-report-<timestamp>.xml)
+voiden-runner run ./tests/ --junit ./results/
+```
+
+The report has one `<testsuite>` per `.void` file and one `<testcase>` per
+request (`name` is `METHOD url`, plus the row's `name` in a [data-driven run](#data-driven-runs)
+(`--data`, or a file with its own `data` block): `GET https://api.test/users (alice)`, or
+`(iteration n)` for a row without a name. When several rows of a file have the same name, the
+row number is kept too, `(admin, iteration 40)`, so you can tell which row failed. A secret that
+is also in the row's name is masked as `****`. `classname` is the file, relative to the
+working directory). When the request sits in a
+section with a label (a request separator), the label comes first: `Login - GET https://api.test/ok`.
+Each test case is exactly one of:
+
+- **passed** — no child element
+- **`<failure>`** — one or more assertions failed; the body lists each with its
+  expected and actual values
+- **`<error>`** — the request itself did not succeed: a network/runner error, or
+  an unsuccessful response (non-2xx/3xx) that has no failed assertion to blame.
+  An error takes precedence over a failure, so a test case is never counted twice.
+
+Names are unique within a suite, because GitLab and some other tools keep only the first
+test case with a given name, which could hide a failing repeat. When two requests in one file still
+end up with the same name (the same method and URL with no labels, or the same label twice), the
+later ones get ` #2`, ` #3`, and so on (this also covers two data rows with the same name).
+A row name is shown on one line (newlines and tabs become spaces) and cut to 100 characters.
+A name that is already unique is left as it is.
+
+Request and response headers and bodies are never written to the JUnit file, so
+it is safe to publish as a CI artifact; assertion values are truncated to 200
+characters. The request URL (including any query string) is part of the test
+name.
+
+### HTML
+
+```bash
+voiden-runner run ./tests/ --html ./results/report.html
+```
+
+A request in a labelled section shows the label after the file name on its card, in this report
+and in the `--mail` email.
+
+Writes the same HTML report that `--mail` sends, minus the email attachment footer, to a file. Unlike
+JUnit, it includes request and response headers and bodies (the same as `--csv`),
+so treat it as sensitive if your requests carry credentials.
+
+`--csv`, `--junit`, `--html` and `--output-json` can all be used in the same run.
 
 ### Email
 

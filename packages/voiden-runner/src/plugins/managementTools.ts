@@ -8,28 +8,20 @@
  * every MCP surface — @voiden/mcp included) — register this separately, and
  * only from surfaces that want an agent to have write access to the local
  * plugin cache. Currently: `voiden mcp-stdio` only (apps/electron's bundled
- * CLI) — see its own doc comment for why that surface in particular has no
- * bundled-runners fallback of its own and depends entirely on
- * ~/.voiden/extensions being populated.
+ * CLI), which ships the bundled core runners in the app's resources dir and
+ * relies on this (plus autoInstallMissingRunners) for anything else.
  */
 
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import type { McpToolRegistrar } from '../mcpServer.js'
 import { z } from 'zod'
 import { getCorePlugins, findPlugin, hasCoreRunner, getCoreRunnerVersion } from './registry.js'
-import { downloadCoreRunner, loadEnabledPlugins, isCorePluginEnabled } from './loader.js'
+import { downloadCoreRunner, loadEnabledPlugins, isCorePluginEnabled, installMissingCoreRunners } from './loader.js'
 import { installPlugin, setPluginEnabled, setPluginVersion, getAllInstalledPlugins } from './store.js'
 import { fetchCommunityPlugins, findCommunityPlugin, installCommunityRunner, hasCommunityRunner } from './community.js'
 import { checkForPluginUpdates } from './updateCheck.js'
 
 function textResult(value: unknown) {
   return { content: [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }] }
-}
-
-// Mirrors mcpServing.ts's own registerTool — see that file's comment for why
-// the wrapper (works around a pre-existing TS2589 in the SDK's own
-// registerTool overload; schemas still validate for real at runtime).
-function registerTool(server: McpServer, name: string, config: any, handler: any): void {
-  server.registerTool(name, config, handler)
 }
 
 /**
@@ -47,10 +39,27 @@ async function reloadActivePlugins(activePlugins: string[]): Promise<string[]> {
   return fresh
 }
 
+/**
+ * Background self-heal for MCP servers that have no other way to get runners:
+ * downloads every enabled core plugin's missing runner, then reloads
+ * `activePlugins` in place so the very next tool call can use them. Never
+ * throws; meant to be fired without awaiting, after the transport connects,
+ * so the initialize handshake isn't held up by network I/O.
+ */
+export async function autoInstallMissingRunners(activePlugins: string[]): Promise<string[]> {
+  try {
+    const installed = await installMissingCoreRunners()
+    if (installed.length > 0) await reloadActivePlugins(activePlugins)
+    return installed
+  } catch (err: any) {
+    console.warn(`  [plugins] Auto-install of missing runners failed: ${err?.message ?? String(err)}`)
+    return []
+  }
+}
+
 /** Registers list_plugins / install_plugin / update_plugin. */
-export function registerPluginManagementTools(server: McpServer, activePlugins: string[]): void {
-  registerTool(
-    server,
+export function registerPluginManagementTools(server: McpToolRegistrar, activePlugins: string[]): void {
+  server.registerTool(
     'list_plugins',
     {
       title: 'List plugins',
@@ -94,8 +103,7 @@ export function registerPluginManagementTools(server: McpServer, activePlugins: 
     },
   )
 
-  registerTool(
-    server,
+  server.registerTool(
     'install_plugin',
     {
       title: 'Install a plugin',
@@ -144,8 +152,7 @@ export function registerPluginManagementTools(server: McpServer, activePlugins: 
     },
   )
 
-  registerTool(
-    server,
+  server.registerTool(
     'update_plugin',
     {
       title: 'Update a plugin',

@@ -10,6 +10,7 @@ import { CustomTableRow } from "./nodes/CustomTableRow";
 import TableCell from "@tiptap/extension-table-cell";
 import { CustomCodeBlock } from "./nodes/CustomCodeBlock";
 import { VariableCapture } from "./nodes/VariableCapture";
+import { DataBlock } from "./nodes/DataBlock";
 import { CustomPlaceholder } from "./extensions/CustomPlaceholder";
 import { AnyExtension, Extension, InputRule, PasteRule } from "@tiptap/core";
 import Dropcursor from "@tiptap/extension-dropcursor";
@@ -32,6 +33,7 @@ import { TableCellAutocomplete, isTableCellAutocompleteOpen } from "./extensions
 import { isSlashMenuOpen } from "./SlashCommand";
 import { BlockMultiSelect } from "./extensions/BlockMultiSelect";
 import { IgnoreOverlayAttributes } from "./extensions/ignoreOverlayAttributes";
+import { VimDocumentMode } from "../vim/prosemirror/tiptapVim";
 
 // Extension to prevent markdown input rules in table cells and registered Voiden blocks.
 //
@@ -366,7 +368,9 @@ export const voidenExtensions: AnyExtension[] = [
   CopyExtension,
   PasteHandler,
   SeamlessNavigation,
+  VimDocumentMode, // Vim keybindings; does nothing until Settings > Editor > Vim mode is on
   VariableCapture,
+  DataBlock,
   RequestSeparatorNode,
   MissingPluginBlock,
   BlockMultiSelect,

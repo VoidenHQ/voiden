@@ -3844,36 +3844,71 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@modelcontextprotocol/sdk@npm:^1.32.1":
-  version: 1.32.1
-  resolution: "@modelcontextprotocol/sdk@npm:1.32.1"
+"@modelcontextprotocol/client@npm:^2.6.0":
+  version: 2.6.0
+  resolution: "@modelcontextprotocol/client@npm:2.6.0"
   dependencies:
-    "@hono/node-server": "npm:^1.19.9 || ^2.0.5"
-    ajv: "npm:^8.17.1"
-    ajv-formats: "npm:^3.0.1"
-    content-type: "npm:^1.0.5"
-    cors: "npm:^2.8.5"
+    "@modelcontextprotocol/core": "npm:2.6.0"
+    "@opentelemetry/api": "npm:~1.9.0"
     cross-spawn: "npm:^7.0.5"
     eventsource: "npm:^3.0.2"
-    eventsource-parser: "npm:^3.0.0"
-    express: "npm:^5.2.1"
-    express-rate-limit: "npm:^8.2.1"
-    hono: "npm:^4.11.4"
+    eventsource-parser: "npm:^3.0.8"
     jose: "npm:^6.1.3"
-    json-schema-typed: "npm:^8.0.2"
+    pkce-challenge: "npm:^5.0.0"
+    zod: "npm:^4.2.0"
+  checksum: 10c0/662dd86be6b26d55772c8beae1f422d0231e88b8bcf6c2a0e08ba4518bf6ca2cf405ffa578dbde4d4280b7f5dd735c96164b19857e5247db5bfdec33e683075c
+  languageName: node
+  linkType: hard
+
+"@modelcontextprotocol/core@npm:2.6.0":
+  version: 2.6.0
+  resolution: "@modelcontextprotocol/core@npm:2.6.0"
+  dependencies:
+    zod: "npm:^4.2.0"
+  checksum: 10c0/30fc502d8d3b4a780298709d60093ec065de942e5a31c938e7d2c88ff97a69a21079cb315514e2414043d3fe380b11ffd94356cc4abe024385a2816e6a3054b8
+  languageName: node
+  linkType: hard
+
+"@modelcontextprotocol/node@npm:^2.1.3":
+  version: 2.1.3
+  resolution: "@modelcontextprotocol/node@npm:2.1.3"
+  dependencies:
+    "@hono/node-server": "npm:^1.19.9 || ^2.1.3"
+    hono: "npm:^4.11.4"
+  peerDependencies:
+    "@modelcontextprotocol/server": ^2.6.0
+  checksum: 10c0/547965493ca4919c07439ce32426c2502156eb9409a302e2fac01d4ced55864056aeddb44acac35355a033ae263770dc9fd5bf4ab9bd0d46134bef0f9b14532e
+  languageName: node
+  linkType: hard
+
+"@modelcontextprotocol/server-legacy@npm:^2.6.0":
+  version: 2.6.0
+  resolution: "@modelcontextprotocol/server-legacy@npm:2.6.0"
+  dependencies:
+    "@modelcontextprotocol/core": "npm:2.6.0"
+    content-type: "npm:^1.0.5"
+    cors: "npm:^2.8.5"
+    express-rate-limit: "npm:^8.2.1"
     pkce-challenge: "npm:^5.0.0"
     raw-body: "npm:^3.0.0"
-    zod: "npm:^3.25 || ^4.0"
-    zod-to-json-schema: "npm:^3.25.1"
+    zod: "npm:^4.2.0"
   peerDependencies:
-    "@cfworker/json-schema": ^4.1.1
-    zod: ^3.25 || ^4.0
+    express: ^4.18.0 || ^5.0.0
   peerDependenciesMeta:
-    "@cfworker/json-schema":
+    express:
       optional: true
-    zod:
-      optional: false
-  checksum: 10c0/8b6c8ff6aa5358aeb316fedfa2094a4241ce12d98a0f818cee42510ec9149fed21fc75244c5f0e8cb453337f243c09fa8a90425cd2533fd481964d8583a1f0c9
+  checksum: 10c0/29d94e20d1524828586d00149fcb4a08ea220fb0ec94bc8fd5a1983c0d2c2db9c80c54764d8136cf75fa1f38393d48dceed0464386874f90273e2dca093df46a
+  languageName: node
+  linkType: hard
+
+"@modelcontextprotocol/server@npm:^2.6.0":
+  version: 2.6.0
+  resolution: "@modelcontextprotocol/server@npm:2.6.0"
+  dependencies:
+    "@modelcontextprotocol/core": "npm:2.6.0"
+    "@opentelemetry/api": "npm:~1.9.0"
+    zod: "npm:^4.2.0"
+  checksum: 10c0/c9607c8fd2d324d24eff7d02114f43305665b17a89dab8e67df44504d55f6fe118f5750ed55cfec72c5c59d367a5094dc95f7d90401900b91e772717a0805e36
   languageName: node
   linkType: hard
 
@@ -3973,6 +4008,13 @@ __metadata:
     mkdirp: "npm:^1.0.4"
     rimraf: "npm:^3.0.2"
   checksum: 10c0/11b2151e6d1de6f6eb23128de5aa8a429fd9097d839a5190cb77aa47a6b627022c42d50fa7c47a00f1c9f8f0c1560092b09b061855d293fa0741a2a94cfb174d
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/api@npm:~1.9.0":
+  version: 1.9.1
+  resolution: "@opentelemetry/api@npm:1.9.1"
+  checksum: 10c0/c608485fc8b5a91e1f7e05e843b45b509307456b31cd2ad365933d90813e40ebfedf179f1451c762037e82d7c76aa8500e95d2da3609f640a1206cde5322cd14
   languageName: node
   linkType: hard
 
@@ -5988,6 +6030,28 @@ __metadata:
     "@lezer/javascript": ^1.2.0
     "@lezer/lr": ^1.0.0
   checksum: 10c0/07b9293736b275a47bc5061a0690990b4fb7510b7939caa4e380056ec555e5cd52ed8778e7836303df37fad35828927976c614ee995fdfbe001a73f09f74b15c
+  languageName: node
+  linkType: hard
+
+"@replit/codemirror-vim-core@npm:^0.1.0":
+  version: 0.1.0
+  resolution: "@replit/codemirror-vim-core@npm:0.1.0"
+  checksum: 10c0/29388ddbf0d60c0c32cdbf1939a5f3df276c71f0edea4df2468777c3cf57379f2ee256ab0cdef9de7eafc11f08d4a149a21df3cb4b04db91da82c83fcfb0c562
+  languageName: node
+  linkType: hard
+
+"@replit/codemirror-vim@npm:^6.4.0":
+  version: 6.4.0
+  resolution: "@replit/codemirror-vim@npm:6.4.0"
+  dependencies:
+    "@replit/codemirror-vim-core": "npm:^0.1.0"
+  peerDependencies:
+    "@codemirror/commands": 6.x.x
+    "@codemirror/language": 6.x.x
+    "@codemirror/search": 6.x.x
+    "@codemirror/state": 6.x.x
+    "@codemirror/view": 6.x.x
+  checksum: 10c0/9aa5501df2169618b6b34f4e0d313b043ec36438d2de71037903b59a06886c58f7072e79e8f69a0552042a9b35f5adf5dbb9d62d0693cd28771d20c777df52f2
   languageName: node
   linkType: hard
 
@@ -9462,11 +9526,12 @@ __metadata:
   resolution: "@voiden/executors@workspace:packages/executors"
   dependencies:
     "@grpc/grpc-js": "npm:^1.10.0"
-    "@modelcontextprotocol/sdk": "npm:^1.32.1"
+    "@modelcontextprotocol/client": "npm:^2.6.0"
     "@types/mime-types": "npm:^2.1.4"
     "@types/node": "npm:^20.14.10"
     "@types/ws": "npm:^8.5.10"
     mime-types: "npm:^2.1.35"
+    tough-cookie: "npm:^6.0.0"
     typescript: "npm:^5.5.3"
     ws: "npm:^8.17.0"
     yaml: "npm:^2.4.2"
@@ -9485,7 +9550,9 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@voiden/mcp@workspace:packages/voiden-mcp"
   dependencies:
-    "@modelcontextprotocol/sdk": "npm:^1.32.1"
+    "@modelcontextprotocol/client": "npm:^2.6.0"
+    "@modelcontextprotocol/server": "npm:^2.6.0"
+    "@modelcontextprotocol/server-legacy": "npm:^2.6.0"
     "@types/express": "npm:^5.0.0"
     "@types/node": "npm:^20.14.10"
     "@voiden/runner": "workspace:*"
@@ -9503,7 +9570,8 @@ __metadata:
   resolution: "@voiden/runner@workspace:packages/voiden-runner"
   dependencies:
     "@grpc/proto-loader": "npm:^0.7.13"
-    "@modelcontextprotocol/sdk": "npm:^1.32.1"
+    "@modelcontextprotocol/node": "npm:^2.1.3"
+    "@modelcontextprotocol/server": "npm:^2.6.0"
     "@types/node": "npm:^20.14.10"
     "@types/nodemailer": "npm:^8.0.0"
     "@types/ws": "npm:^8.5.10"
@@ -9714,20 +9782,6 @@ __metadata:
   peerDependencies:
     ajv: ^8.0.1
   checksum: 10c0/f3d864ebd4bc0b51ad622b5a889cc8903000295eaa058d59c2102f293fe126c3d901419da143eaa817b863cac2e92ae2ef6f55e6c31d07bf272099afe73961ae
-  languageName: node
-  linkType: hard
-
-"ajv-formats@npm:^3.0.1":
-  version: 3.0.1
-  resolution: "ajv-formats@npm:3.0.1"
-  dependencies:
-    ajv: "npm:^8.0.0"
-  peerDependencies:
-    ajv: ^8.0.0
-  peerDependenciesMeta:
-    ajv:
-      optional: true
-  checksum: 10c0/168d6bca1ea9f163b41c8147bae537e67bd963357a5488a1eaf3abe8baa8eec806d4e45f15b10767e6020679315c7e1e5e6803088dfb84efa2b4e9353b83dd0a
   languageName: node
   linkType: hard
 
@@ -13058,10 +13112,17 @@ __metadata:
   languageName: node
   linkType: hard
 
-"eventsource-parser@npm:^3.0.0, eventsource-parser@npm:^3.0.1":
+"eventsource-parser@npm:^3.0.1":
   version: 3.1.0
   resolution: "eventsource-parser@npm:3.1.0"
   checksum: 10c0/5ab4c6c9a2a042be0b387b6d03810eb580bac4ce90e299ede56458125a97ffe3af8145b2740089fc898a96cfa5aae792ee79f2a06257fba2776b0e7bce037071
+  languageName: node
+  linkType: hard
+
+"eventsource-parser@npm:^3.0.8":
+  version: 3.1.1
+  resolution: "eventsource-parser@npm:3.1.1"
+  checksum: 10c0/dd3236c61140587253dcaaf947de528ac0e7371caffdc53c77afaeee36a17661f00e251a6ea16af56c99be5ac138303e67b5d750630e7c41b02e3564e8ad8c44
   languageName: node
   linkType: hard
 
@@ -15641,13 +15702,6 @@ __metadata:
   version: 1.0.0
   resolution: "json-schema-traverse@npm:1.0.0"
   checksum: 10c0/71e30015d7f3d6dc1c316d6298047c8ef98a06d31ad064919976583eb61e1018a60a0067338f0f79cabc00d84af3fcc489bd48ce8a46ea165d9541ba17fb30c6
-  languageName: node
-  linkType: hard
-
-"json-schema-typed@npm:^8.0.2":
-  version: 8.0.2
-  resolution: "json-schema-typed@npm:8.0.2"
-  checksum: 10c0/89f5e2fb1495483b705c027203c07277ee6bf2665165ad25a9cb55de5af7f72570326d13d32565180781e4083ad5c9688102f222baed7b353c2f39c1e02b0428
   languageName: node
   linkType: hard
 
@@ -22769,6 +22823,7 @@ __metadata:
     "@radix-ui/react-switch": "npm:^1.0.3"
     "@radix-ui/react-tabs": "npm:^1.0.4"
     "@radix-ui/react-tooltip": "npm:^1.1.3"
+    "@replit/codemirror-vim": "npm:^6.4.0"
     "@sentry/react": "npm:^7.95.0"
     "@shopify/lang-jsonc": "npm:^1.0.0"
     "@stoplight/json-ref-resolver": "npm:^3.1.6"
@@ -23545,16 +23600,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"zod-to-json-schema@npm:^3.25.1":
-  version: 3.25.2
-  resolution: "zod-to-json-schema@npm:3.25.2"
-  peerDependencies:
-    zod: ^3.25.28 || ^4
-  checksum: 10c0/dd300554393903022487688af14fbda5c719ba8179702bb55b3aa86318830467f0f7beb7d654036975ac963dc4843b72e59636448bfff9a0608f277bb6a14939
-  languageName: node
-  linkType: hard
-
-"zod@npm:^3.25 || ^4.0, zod@npm:^4.1.11, zod@npm:^4.6.6":
+"zod@npm:^4.1.11, zod@npm:^4.2.0, zod@npm:^4.6.6":
   version: 4.6.7
   resolution: "zod@npm:4.6.7"
   checksum: 10c0/4ce2eb14034317b7254e347ca37b5ad591cf8333147030cf05b9b5d31692d45073f7f2747aa50cf8c6b29012194d2b22978cecc89969cf34a0d18e89d0ee7d7b

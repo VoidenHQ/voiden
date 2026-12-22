@@ -20,28 +20,18 @@
 
 import { readFileSync } from 'fs'
 import { relative, resolve, isAbsolute } from 'path'
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import type { McpServer } from '@modelcontextprotocol/server'
+import { buildServerWithState, createMcpServerState, type McpToolRegistrar, type SelectedEnv } from './mcpServer.js'
 import { runVoidFile, getRequestPreview, findRequestBlock, createLinkedBlockResolver } from './runner.js'
 import { collectVoidFiles } from './discovery.js'
 import { upsertResponseBlock } from './resultBlock.js'
 import { loadEnabledPlugins } from './plugins/loader.js'
 import { planServedTools, registerToolsFromDecisions, getCommitSha, type ServeDecision } from './mcpToolCapability.js'
-import { parseVoidFile, groupBlocksIntoSections, resolveLinkedFiles, resolveLinkedBlocks } from '@voiden/executors'
+import { parseVoidFile, groupBlocksIntoSections, resolveLinkedFiles, resolveLinkedBlocks, readCookieFile } from '@voiden/executors'
 import type { RunResult } from './types.js'
 import { discoverEnvProfiles, resolveEnvProfile } from './envProfiles.js'
+import { loadMcpEnvFile } from './envFile.js'
 import { z } from 'zod'
-
-/**
- * What select_environment last resolved, shared by reference with
- * run_request (same pattern as runtimeVars below) so a selection persists
- * as the base env layer for later calls in the same server session,
- * without needing every run_request call to re-pass it explicitly.
- */
-export interface SelectedEnv {
-  profile?: string
-  environment?: string
-  vars: Record<string, string>
-}
 
 // ─── Fixed tools (list_void_files, list_requests, run_request, write_result) ──
 
@@ -63,50 +53,15 @@ function resolveInProject(projectRoot: string, filePath: string): string {
   return resolved
 }
 
-/** Same flat KEY=VALUE .env format the CLI's --env flag accepts. */
-function loadEnvFile(envPath: string): Record<string, string> {
-  const content = readFileSync(envPath, 'utf-8')
-  const env: Record<string, string> = {}
-  for (const rawLine of content.split('\n')) {
-    const line = rawLine.trim()
-    if (!line || line.startsWith('#')) continue
-    const eq = line.indexOf('=')
-    if (eq === -1) continue
-    const key = line.slice(0, eq).trim()
-    const val = line.slice(eq + 1).trim().replace(/^["']|["']$/g, '')
-    if (key) env[key] = val
-  }
-  return env
-}
-
-// Works around a pre-existing TS2589 ("Type instantiation is excessively
-// deep and possibly infinite") in @modelcontextprotocol/sdk's own
-// registerTool<OutputArgs, InputArgs> overload — its ZodRawShapeCompat type
-// is built to structurally support both zod v3 and v4 input shapes
-// simultaneously (this repo resolves our own zod imports to 3.25.x, but the
-// SDK carries its own separate zod v4 copy internally for its own
-// purposes), and that dual-compat type is what blows past TS's
-// instantiation budget once enough registerTool calls stack up in one
-// file — not anything about our own schemas or handlers. Purely a
-// compile-time complexity ceiling: schemas still validate for real at
-// runtime (confirmed via live stdio/HTTP tool calls). `any` here only
-// narrows the problematic generic inference at the SDK boundary, not any
-// actual type safety on our side — `name`/`config`/`handler` are exactly
-// what a real `server.registerTool(...)` call already expects.
-function registerTool(server: McpServer, name: string, config: any, handler: any): void {
-  server.registerTool(name, config, handler)
-}
-
 /** Registers the 6 fixed tools every project gets, regardless of what it declares. */
 export function registerFixedTools(
-  server: McpServer,
+  server: McpToolRegistrar,
   projectRoot: string,
   runtimeVars: Record<string, any>,
   activePlugins: string[],
   selectedEnv: SelectedEnv,
 ): void {
-  registerTool(
-    server,
+  server.registerTool(
     'list_void_files',
     {
       title: 'List .void files',
@@ -119,8 +74,7 @@ export function registerFixedTools(
     },
   )
 
-  registerTool(
-    server,
+  server.registerTool(
     'list_requests',
     {
       title: 'List requests in a .void file',
@@ -147,8 +101,7 @@ export function registerFixedTools(
     },
   )
 
-  registerTool(
-    server,
+  server.registerTool(
     'run_request',
     {
       title: 'Run a request',
@@ -171,11 +124,14 @@ export function registerFixedTools(
       // session-wide selection just adds a new bottom layer underneath.
       const env = {
         ...selectedEnv.vars,
-        ...(envFile ? loadEnvFile(resolveInProject(projectRoot, envFile)) : {}),
+        ...(envFile ? loadMcpEnvFile(resolveInProject(projectRoot, envFile)) : {}),
         ...(envVars ?? {}),
       }
 
-      const result = await runVoidFile(resolved, { env, runtimeVars, sectionLabel, activePlugins, projectRoot })
+      // The project's cookie switch (Cookies screen) applies here too: off means no cookies
+      // are sent or kept. Read on every call so a change in the app takes effect at once.
+      const cookieJar = readCookieFile(projectRoot).enabled ? undefined : false as const
+      const result = await runVoidFile(resolved, { env, runtimeVars, sectionLabel, activePlugins, projectRoot, cookieJar })
       // Full results are returned either way; a failed section just flags the call
       // so the MCP client doesn't show it as a normal successful run.
       const anyFailed = result.results.some((r) => r.result?.success === false)
@@ -183,8 +139,7 @@ export function registerFixedTools(
     },
   )
 
-  registerTool(
-    server,
+  server.registerTool(
     'write_result',
     {
       title: 'Write a result back into the .void file',
@@ -204,8 +159,7 @@ export function registerFixedTools(
     },
   )
 
-  registerTool(
-    server,
+  server.registerTool(
     'list_environments',
     {
       title: 'List env profiles and environments',
@@ -218,8 +172,7 @@ export function registerFixedTools(
     },
   )
 
-  registerTool(
-    server,
+  server.registerTool(
     'select_environment',
     {
       title: 'Select an env profile/environment',
@@ -262,13 +215,16 @@ export interface BuildMcpServerOptions {
  */
 export async function buildMcpServer(opts: BuildMcpServerOptions): Promise<{ server: McpServer; decisions: ServeDecision[] }> {
   const activePlugins = await loadEnabledPlugins()
-  const runtimeVars: Record<string, any> = {}
-  const selectedEnv: SelectedEnv = { vars: {} }
-  const server = new McpServer({ name: opts.serverName ?? 'voiden-mcp', version: opts.serverVersion ?? '0.1.0' })
-
-  registerFixedTools(server, opts.projectRoot, runtimeVars, activePlugins, selectedEnv)
   const decisions = await planServedTools(opts.projectRoot, opts.env, activePlugins)
-  registerToolsFromDecisions(server, decisions, opts.env, runtimeVars, activePlugins, getCommitSha(opts.projectRoot), opts.projectRoot)
+  const commitSha = getCommitSha(opts.projectRoot)
+  const server = buildServerWithState({
+    name: opts.serverName ?? 'voiden-mcp',
+    version: opts.serverVersion ?? '0.1.0',
+    register: (registrar, { runtimeVars, selectedEnv }) => {
+      registerFixedTools(registrar, opts.projectRoot, runtimeVars, activePlugins, selectedEnv)
+      registerToolsFromDecisions(registrar, decisions, opts.env, runtimeVars, activePlugins, commitSha, opts.projectRoot)
+    },
+  }, createMcpServerState())
 
   return { server, decisions }
 }
