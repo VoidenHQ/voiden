@@ -15,8 +15,9 @@
  * Dockerfile, a systemd unit, a PaaS build step) — install just this.
  */
 
-import { resolve, join, basename } from 'path'
-import { existsSync, statSync } from 'fs'
+import { resolve, join, basename, dirname } from 'path'
+import { existsSync, statSync, readFileSync } from 'fs'
+import { fileURLToPath } from 'url'
 import { createServer as createHttpServer, type Server as HttpServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { spawn, type ChildProcess } from 'node:child_process'
 import type { Command } from 'commander'
@@ -48,6 +49,11 @@ import {
   type ServeDecision,
   type VerifyEntryCache,
 } from '@voiden/runner'
+
+// Reported to MCP clients as serverInfo.version, so it always matches the package.
+const PACKAGE_VERSION: string = JSON.parse(
+  readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../package.json'), 'utf-8'),
+).version
 
 // ─── CLI option definitions — factored out for this package's own top-level
 // bin (src/index.ts) to attach to `program` directly. No other command
@@ -500,7 +506,7 @@ export async function runPublish(projectRoot: string, rawOpts: PublishOpts): Pro
   // request, so a scheduler tick updating them needs no hot-swap machinery.
   const definition: McpServerDefinition = {
     name: 'voiden-mcp',
-    version: '0.1.0',
+    version: PACKAGE_VERSION,
     register: (server, { runtimeVars }) =>
       registerToolsFromDecisions(server, decisions, baseEnv, runtimeVars, activePlugins, commitSha, projectRoot, mode),
   }

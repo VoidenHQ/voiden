@@ -8,6 +8,9 @@ versioned and released independently of the Voiden desktop app.
 ### Added
 - Serves tools on the stateless 2026-07-28 MCP spec. Clients on the older spec still connect (#696).
 
+### Fixed
+- The server tells MCP clients its real version instead of `0.1.0`.
+
 ### Changed
 - Uses `@voiden/runner` 2.5.1: tools get `voiden.iteration` in data runs, `{{...}}` variables in
   assertions, secret masking in saved results, and plugin warnings on stderr instead of in tool output.
