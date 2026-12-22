@@ -173,6 +173,7 @@ if "!SKIP_INSTALL!"=="true" (
 echo.
 
 REM ─── Step 8: Build each plugin from local source ─────────────────────────────
+set "FAILED_IDS="
 if %PLUGIN_COUNT% gtr 0 (
     echo Building plugins from plugins\...
     echo.
@@ -208,9 +209,13 @@ if %PLUGIN_COUNT% gtr 0 (
                     if exist "%%P\build-main.mjs" (
                         pushd "%%P"
                         node build-main.mjs >nul 2>&1
-                        if errorlevel 1 set BUILD_OK=false
+                        if errorlevel 1 (
+                            if "!BUILD_OK!"=="true" set /a FAILED+=1
+                            set BUILD_OK=false
+                        )
                         popd
                     )
+                    if "!BUILD_OK!"=="false" set "FAILED_IDS=!FAILED_IDS! !PLUGIN_ID!"
 
                     if "!BUILD_OK!"=="true" (
                         if exist "%%P\dist\!PLUGIN_ID!.js" (
@@ -230,7 +235,21 @@ if %PLUGIN_COUNT% gtr 0 (
 
     echo.
     echo [OK] Plugins: !BUILT! built -^> plugins/^<id^>/dist/
-    if !FAILED! gtr 0 echo   [FAILED] !FAILED! failed
+    if !FAILED! gtr 0 echo   [FAILED] !FAILED! failed:!FAILED_IDS!
+    echo.
+)
+
+REM ─── Step 11: Every core plugin in the registry must have been built ─────────
+REM A core plugin that failed to clone, install or build would otherwise be left
+REM out of the app without anything failing. In CI (GitHub Actions sets CI=true)
+REM that stops the build; locally it is a warning.
+node -e "const fs=require('fs'),path=require('path');const [reg,dir,failed]=process.argv.slice(1);const bad=(failed||'').split(' ').filter(Boolean);const r=JSON.parse(fs.readFileSync(reg,'utf8'));const missing=(Array.isArray(r)?r:[]).filter(x=>x.type==='core'&&x.id&&x.repo).filter(x=>bad.includes(x.id)||fs.existsSync(path.join(dir,x.id,'dist',x.id+'.js'))===false).map(x=>x.id+' ('+x.repo+')');if(missing.length){console.log('[FAILED] Core plugins not built: '+missing.join(', '));process.exit(1)}" "%REGISTRY_JSON%" "%PLUGINS_DIR%" "!FAILED_IDS!"
+if errorlevel 1 (
+    if defined CI (
+        echo FAILED: A core plugin failed to clone, install or build ^(see above^)
+        exit /b 1
+    )
+    echo   Continuing because CI is not set.
     echo.
 )
 
