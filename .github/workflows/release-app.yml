@@ -98,17 +98,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Pinned to macos-15, not macos-latest: the macos-latest (macOS 26 arm64)
+          # pool ran out of capacity on release day and the jobs were dropped after
+          # 15 minutes without a runner.
           - label: macOS Silicon (arm64)
-            os: macos-latest
+            os: macos-15
             arch_flag: ''
             artifact_name: darwin-arm64
 
-          # Cross-packaged on the arm64 runner via --arch=x64 — GitHub's free plan
-          # no longer has a standalone Intel macOS runner pool (macos-13 is retired;
-          # Intel "large" runners require a paid Team/Enterprise plan). Packaging,
-          # codesigning, and notarization don't need native x64 hardware to run.
+          # Built natively on GitHub's Intel macOS runner (macos-15-intel, free for
+          # public repos), so it doesn't wait on the arm64 pool.
           - label: macOS Intel (x64)
-            os: macos-latest
+            os: macos-15-intel
             arch_flag: '--arch=x64'
             artifact_name: darwin-x64
 
