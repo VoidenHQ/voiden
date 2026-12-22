@@ -171,7 +171,7 @@ echo ""
 if [ "$PLUGIN_COUNT" -gt 0 ]; then
   echo -e "${YELLOW}Building plugins from plugins/...${NC}"
 
-  BUILT=0; FAILED=0
+  BUILT=0; FAILED=0; FAILED_IDS=""
 
   for PLUGIN_DIR in "$PLUGINS_DIR"/*/; do
     [ -d "$PLUGIN_DIR" ] || continue
@@ -200,9 +200,11 @@ if [ "$PLUGIN_COUNT" -gt 0 ]; then
     # Also build main-process bundle if the plugin has one
     if [ -f "$PLUGIN_DIR/build-main.mjs" ]; then
       if ! (cd "$PLUGIN_DIR" && node build-main.mjs 2>/dev/null); then
+        $BUILD_OK && { ((FAILED++)) || true; }
         BUILD_OK=false
       fi
     fi
+    $BUILD_OK || FAILED_IDS="$FAILED_IDS $PLUGIN_ID"
 
     if $BUILD_OK && [ -f "$PLUGIN_DIR/dist/${PLUGIN_ID}.js" ]; then
       echo -e "${GREEN}✓${NC}"
@@ -216,7 +218,25 @@ if [ "$PLUGIN_COUNT" -gt 0 ]; then
 
   echo ""
   echo -e "${GREEN}✓ Plugins: $BUILT built → plugins/<id>/dist/${NC}"
-  [ "$FAILED" -gt 0 ] && echo -e "${RED}  ✗ $FAILED failed${NC}"
+  [ "$FAILED" -gt 0 ] && echo -e "${RED}  ✗ $FAILED failed:$FAILED_IDS${NC}"
+  echo ""
+fi
+
+# ─── Step 11: Every core plugin in the registry must have been built ─────────
+# A core plugin that failed to clone, install or build would otherwise be left
+# out of the app, the runner and the MCP package without anything failing. In
+# CI (GitHub Actions sets CI=true) that stops the build; locally it is a warning.
+MISSING=""
+while IFS=' ' read -r PLUGIN_ID REPO; do
+  [ -z "$PLUGIN_ID" ] && continue
+  if [ ! -f "$PLUGINS_DIR/$PLUGIN_ID/dist/${PLUGIN_ID}.js" ] || [[ " ${FAILED_IDS:-} " == *" $PLUGIN_ID "* ]]; then
+    MISSING="$MISSING $PLUGIN_ID ($REPO)"
+  fi
+done <<< "$PLUGIN_LIST"
+if [ -n "$MISSING" ]; then
+  echo -e "${RED}✗ Core plugins not built:$MISSING${NC}"
+  [ -n "${CI:-}" ] && fail "A core plugin failed to clone, install or build (see above)"
+  echo -e "${YELLOW}  Continuing because CI is not set.${NC}"
   echo ""
 fi
 
