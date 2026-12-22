@@ -3,9 +3,18 @@
 All notable changes to `@voiden/runner` are documented here. From 2.5.1-beta.1
 its version matches the Voiden desktop app it ships with.
 
-## Unreleased
+## v2.5.1 - 2026-12-22
+
+Stable release. Needs `@voiden/executors` 0.1.15.
 
 ### Added
+- `voiden-runner export openapi [path]` builds an OpenAPI 3.1 spec (YAML or JSON) from every `.void`
+  file under a folder. Requests OpenAPI cannot express are skipped with a warning (#686).
+- MCP: supports the stateless 2026-07-28 spec, both when calling MCP servers and when serving tools
+  with `voiden-runner mcp`. Servers on the older spec still work (#696).
+- MCP: served tools return their state id as `_meta.stateId`, so a request can capture it.
+- MCP: when a server asks for approval during a tool call, the request answers it. The prompt is
+  declined unless the request says otherwise, and the answer is shown in the result (#696).
 - Pre-request and post-response scripts can read the current data row as `voiden.iteration`
   (`index`, `total`, `name`, `data`) in JavaScript, Python and shell during `--data` runs and files
   with a `data` block. It is empty outside a data run. Needs the `voiden-scripting` plugin with
@@ -31,6 +40,14 @@ its version matches the Voiden desktop app it ships with.
   values are shortened to 200 characters with `... (truncated)`, as the JUnit report already did,
   and long values and assertion messages wrap inside the card, including on a narrow screen.
   Short values look the same as before, and the JUnit, CSV, JSON and console output are unchanged.
+- JUnit test names stay unique when two names differ only in characters XML cannot hold.
+- `{{...}}` variables in assertions resolve, including `{{data.<column>}}` in data runs.
+- `.env` values keep a quote that has no matching pair, such as `W/"33a64df5"`. Only one pair of
+  matching surrounding quotes is removed. The same applies to `--env-var` and the MCP `envFile` (#682).
+- Plugin loader warnings go to stderr, so they no longer mix into `--json` or MCP output (#684).
+- Cookies set for an IP address, `localhost` or a shared domain like `github.io` stay on that host.
+  Cookies saved by earlier builds are read correctly (#690).
+
 ### Security
 - Tokens, API keys, cookies and passwords are masked as `****` in terminal output, in CSV, HTML,
   JUnit and email reports, and in responses the MCP `write_result` tool saves into `.void` files.

@@ -3,6 +3,15 @@
 All notable changes to `@voiden/mcp` are documented here. This package is
 versioned and released independently of the Voiden desktop app.
 
+## v1.0.0 - 2026-12-22
+
+### Added
+- Serves tools on the stateless 2026-07-28 MCP spec. Clients on the older spec still connect (#696).
+
+### Changed
+- Uses `@voiden/runner` 2.5.1: tools get `voiden.iteration` in data runs, `{{...}}` variables in
+  assertions, secret masking in saved results, and plugin warnings on stderr instead of in tool output.
+
 ## v1.0.0-beta - 2026-12-15
 
 ### Security
