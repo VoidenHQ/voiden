@@ -64,8 +64,7 @@ let
     # the "hash mismatch in fixed-output derivation" error, and put it below.
     outputHash = {
       "aarch64-darwin" = "sha512-/n0Sr77jhagfDGxW1qN9V2jr8jXWySpiSIiOrzDNuA3GD6opiULFG2n8rPqtDVzkRu6bVUJOMjbbyh+qlO8DVA==";
-      # TODO: stale since the MCP SDK v2 change to yarn.lock — replace with the "got:" hash from a Linux `nix build .#voiden`.
-      "x86_64-linux" = "sha512-kxSNkG5FO5u5deiEvPidwNNgFjqc7e+X/vRGyHFTDrn64kUNd38tyG1SnYa/hF1hnPsH6qUnXTu8tV/yG5ERxg==";
+      "x86_64-linux" = "sha512-nWpz6RbItLxq5LWpCcIsg2SGr36YVFPiKxOVOqaKBdr/TGl/UxAtHs8z5oVYXcpEfjoFy1+two9ZSB4adFW1yA==";
     }.${stdenv.system} or (throw "yarn-project.nix: no pinned yarn-cache outputHash for system '${stdenv.system}' — see the comment above for how to add one");
   };
 
