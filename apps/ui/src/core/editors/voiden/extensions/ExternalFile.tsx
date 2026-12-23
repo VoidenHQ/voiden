@@ -700,7 +700,9 @@ const FileLinkTippyContent = forwardRef((props: FileLinkListProps & { editor?: E
             setMultiSelectedItems((prev) => [...prev, blockItem]);
           }
         } else {
-          const fileItem = currentItem as FileLinkItem;
+          const fileItem = filteredItems[listSelectedIndex] as FileLinkItem | undefined;
+          // Nothing highlighted, or the "create new file" row: nothing to toggle.
+          if (!fileItem || fileItem.isNew) return true;
           const isSelected = multiSelectedItems.some((item) => {
             const linkItem = item as FileLinkItem;
             return linkItem.filePath === fileItem.filePath;
@@ -1156,7 +1158,7 @@ export const useFileExists = (absolutePath: string) => {
 /**
  * NODE VIEW COMPONENT FOR FILE LINKS
  */
-const FileLinkNodeView = ({ node }: NodeViewProps) => {
+const FileLinkNodeView = ({ node, editor, getPos }: NodeViewProps) => {
   const { filePath, filename, isExternal } = node.attrs;
   const [absolutePath, setAbsolutePath] = useState<string | undefined>(undefined);
   const queryClient = useQueryClient();
@@ -1204,6 +1206,25 @@ const FileLinkNodeView = ({ node }: NodeViewProps) => {
     }
   };
 
+  // In a Binary File block each attached file gets its own remove button.
+  const canRemove = (() => {
+    if (!editor.isEditable) return false;
+    try {
+      const pos = getPos();
+      return typeof pos === "number" && editor.state.doc.resolve(pos).parent.type.name === "restFile";
+    } catch {
+      return false;
+    }
+  })();
+
+  const handleRemove = (event: React.MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const pos = getPos();
+    if (typeof pos !== "number") return;
+    editor.chain().focus().deleteRange({ from: pos, to: pos + node.nodeSize }).run();
+  };
+
   // Render the file link with a tooltip if the file doesn't exist.
   const fileLinkElement = (
     <NodeViewWrapper className="inline-block">
@@ -1213,6 +1234,18 @@ const FileLinkNodeView = ({ node }: NodeViewProps) => {
         onClick={handleClick}
       >
         @{filename}
+        {canRemove && (
+          <button
+            type="button"
+            aria-label={`Remove ${filename}`}
+            title={`Remove ${filename}`}
+            className="ml-1 px-0.5 text-comment hover:text-text"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={handleRemove}
+          >
+            ×
+          </button>
+        )}
       </span>
     </NodeViewWrapper>
   );
