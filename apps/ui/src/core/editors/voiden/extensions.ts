@@ -29,6 +29,7 @@ import { SeamlessNavigation } from "./extensions/seamlessNavigation";
 import { cmdAll } from "./extensions/cmdAll";
 import { RequestSeparatorNode } from "./nodes/RequestSeparatorNode";
 import { MissingPluginBlock } from "./extensions/MissingPluginBlock";
+import { DescriptionCollapse } from "./nodes/descriptionCollapse";
 import { TableCellAutocomplete, isTableCellAutocompleteOpen } from "./extensions/TableCellAutocomplete";
 import { isSlashMenuOpen } from "./SlashCommand";
 import { BlockMultiSelect } from "./extensions/BlockMultiSelect";
@@ -341,6 +342,7 @@ export const voidenExtensions: AnyExtension[] = [
   }),
   CustomTableRow,
   TableCell, // Use default TableCell instead of Custom
+  DescriptionCollapse, // Long Description cells in the headers table collapse to a few lines
   CustomTableHeader,
   DisableMarkdownInTables, // Prevent markdown input rules in ALL table cells
   TableCellAutocomplete, // Context-aware autocomplete for headers, options, assertions
