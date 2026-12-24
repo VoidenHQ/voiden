@@ -86,6 +86,8 @@ describe("sendRequestHybrid unresolved variable handling", () => {
 
   it("passes the request file path to auth substitution and secure execution", async () => {
     const requestFilePath = "/project/services/api/request.void";
+    mockElectron.env.replaceVariables.mockImplementationOnce(async () => "admin");
+    mockElectron.env.replaceVariables.mockImplementationOnce(async () => "s3cret");
     await sendRequestHybrid(
       restRequest({
         url: "https://example.com",
