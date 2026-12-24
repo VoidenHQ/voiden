@@ -127,6 +127,19 @@ describe("Linux update download", () => {
     expect(h.toasts.at(-1)?.description).toContain("GitHub answered 404");
   });
 
+  it("reports only the reason it stopped, not the file error that cleaning up can cause", async () => {
+    // Deleting the folder while the file is still being opened makes the open fail afterwards.
+    const create = vi.spyOn(fs, "createWriteStream");
+    h.expected.mockRejectedValue(new Error("GitHub answered 404"));
+    await runUpdate();
+    create.mock.results[0].value.emit("error", new Error("EINVAL: invalid argument, open"));
+    create.mockRestore();
+
+    const errors = h.toasts.filter((t) => t.type === "toast:error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0].description).toContain("GitHub answered 404");
+  });
+
   it("refuses a redirect to another host", async () => {
     h.expected.mockResolvedValue(PACKAGE_SHA);
     h.responses.push({ status: 302, location: "https://evil.example.com/voiden.deb" });
