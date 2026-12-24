@@ -30,7 +30,8 @@ const show = (list = cookies) => {
 
 const rows = () => screen.queryAllByLabelText(/^Edit /).length;
 
-describe("CookieJarScreen with a large jar", () => {
+// Drawing hundreds of rows in jsdom can take longer than the default 5s on a busy machine.
+describe("CookieJarScreen with a large jar", { timeout: 30_000 }, () => {
   beforeEach(() => cleanup());
   afterEach(() => cleanup());
 

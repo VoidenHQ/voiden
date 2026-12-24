@@ -23,7 +23,8 @@
     "start:local": "node --env-file=.env apps/backend/out/index.js",
     "knip": "knip",
     "test": "vitest",
-    "test:ui": "yarn workspace voiden-ui test"
+    "test:ui": "yarn workspace voiden-ui test",
+    "typecheck:ui": "node scripts/check-ui-types.mjs"
   },
   "devDependencies": {
     "@eslint/compat": "^1.1.0",

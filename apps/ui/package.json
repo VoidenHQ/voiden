@@ -7,7 +7,7 @@
     "dev": "vite",
     "dev:clean": "rm -rf node_modules/.vite && vite",
     "build": "vite build",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "run -T tsc --noEmit -p ../..",
     "preview": "vite preview",
     "test": "vitest",
     "test:ui": "vitest --ui"
