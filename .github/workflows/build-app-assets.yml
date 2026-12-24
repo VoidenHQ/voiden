@@ -51,8 +51,10 @@ on:
         type: boolean
         default: true
 
+# Read-only by default: the build jobs install third-party packages. Only the job that creates the
+# GitHub Release can write.
 permissions:
-  contents: write
+  contents: read
 
 env:
   NODE_OPTIONS: --max-old-space-size=4096
@@ -127,6 +129,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -262,10 +266,15 @@ jobs:
     name: Create draft GitHub Release
     needs: build
     runs-on: ubuntu-latest
+    # Creates the tag and the GitHub Release.
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Read app version
         id: version
