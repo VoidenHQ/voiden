@@ -191,18 +191,26 @@ if %PLUGIN_COUNT% gtr 0 (
                 if not "!PLUGIN_ID!"=="" (
                     <nul set /p="  !PLUGIN_ID!... "
 
+                    set BUILD_OK=true
+
+                    REM Not npm directly: npm is a batch file, and running one without "call"
+                    REM ends this script, which skipped the Step 11 check.
+                    REM A plugin whose install fails counts as failed even if it still builds.
                     if not exist "%%P\node_modules" (
-                        pushd "%%P"
-                        npm install --no-package-lock --silent >nul 2>&1
-                        popd
+                        if exist "%%P\package.json" (
+                            node scripts\install-plugin-deps.mjs "%%P"
+                            if errorlevel 1 (
+                                set BUILD_OK=false
+                                set /a FAILED+=1
+                            )
+                        )
                     )
 
-                    set BUILD_OK=true
                     pushd "%%P"
                     node build.mjs >nul 2>&1
                     if errorlevel 1 (
+                        if "!BUILD_OK!"=="true" set /a FAILED+=1
                         set BUILD_OK=false
-                        set /a FAILED+=1
                     )
                     popd
 
@@ -222,7 +230,7 @@ if %PLUGIN_COUNT% gtr 0 (
                             echo [OK]
                             set /a BUILT+=1
                         ) else (
-                            echo built (no bundle)
+                            echo built ^(no bundle^)
                             set /a BUILT+=1
                         )
                     ) else (
@@ -263,4 +271,7 @@ echo   Build plugins once:          yarn dev:plugins
 echo   Watch + hot-reload:          yarn plugins:dev
 echo.
 
+REM Without this, the script returns the exit code of the Step 11 check, so a
+REM failure that was only a warning (CI not set) would still look like an error.
 endlocal
+exit /b 0
