@@ -12,7 +12,7 @@ import { RestApiRequestState, RestApiResponseState } from "./pipeline/types";
 import { hookRegistry, PipelineStage } from "./pipeline";
 import { Buffer } from "buffer";
 import { preSendProcessHook, replaceProcessVariablesInText, saveRuntimeVariables } from "./runtimeVariables";
-import { UnresolvedVariablesError } from "./utils/collectUnresolvedVariables";
+import { UnresolvedVariablesError, assertNoUnresolvedReferences } from "./utils/collectUnresolvedVariables";
 import { get } from "http";
 import { getRuntimeVariablesMap } from "./getRequestFromJson";
 import { expandLinkedBlocksInDoc } from "../editors/voiden/utils/expandLinkedBlocks";
@@ -65,6 +65,7 @@ async function getHeaders(headers: any[], auth?: any, requestFilePath?: string):
         try{
           password = await replaceProcessVariablesInText(password);
         } catch (e) { console.warn("[auth] Failed to resolve process variables in password:", e); }
+        assertNoUnresolvedReferences(username, password);
         const base64Credentials = Buffer.from(`${username}:${password}`).toString("base64");
         authHeaders["Authorization"] = `Basic ${base64Credentials}`;
         break;
@@ -103,6 +104,7 @@ async function getHeaders(headers: any[], auth?: any, requestFilePath?: string):
           try {
           signature = await replaceProcessVariablesInText(signature);
         } catch (e) { console.warn("[auth] Failed to resolve process variables in oauth1 signature:", e); }
+        assertNoUnresolvedReferences(signature);
         parts.push(`oauth_signature="${encodeURIComponent(signature)}"`);
         parts.push(`oauth_timestamp="${Math.floor(Date.now() / 1000)}"`);
         parts.push(`oauth_nonce="${Math.random().toString(36).substring(2)}"`);
