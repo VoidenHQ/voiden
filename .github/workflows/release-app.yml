@@ -53,8 +53,10 @@ on:
     tags:
       - 'v*'
 
+# Read-only by default: the build jobs install third-party packages. Only the job that creates the
+# GitHub Release can write.
 permissions:
-  contents: write
+  contents: read
   actions: read
 
 env:
@@ -136,6 +138,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -338,10 +342,15 @@ jobs:
     needs: [build, resolve-channel]
     runs-on: ubuntu-latest
     if: needs.resolve-channel.outputs.channel != 'development'
+    # Creates the tag and the GitHub Release.
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Read app version
         id: version
