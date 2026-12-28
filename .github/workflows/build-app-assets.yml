@@ -79,16 +79,12 @@ jobs:
         run: |
           INCLUDE=$(node -e "
             const entries = {
-              // Intel build is cross-packaged on the arm64 runner via --arch=x64 —
-              // GitHub's free plan no longer has a standalone Intel macOS runner
-              // pool (macos-13 is retired; Intel 'large' runners require a paid
-              // Team/Enterprise plan). Packaging, codesigning, and notarization
-              // don't need native x64 hardware to run.
+              // macos-15 and macos-15-intel, not macos-latest: see release-app.yml.
               macos_arm64: [
-                { label: 'macOS Silicon (arm64)', os: 'macos-latest', arch_flag: '', artifact_name: 'darwin-arm64' },
+                { label: 'macOS Silicon (arm64)', os: 'macos-15', arch_flag: '', artifact_name: 'darwin-arm64' },
               ],
               macos_intel: [
-                { label: 'macOS Intel (x64)', os: 'macos-latest', arch_flag: '--arch=x64', artifact_name: 'darwin-x64' },
+                { label: 'macOS Intel (x64)', os: 'macos-15-intel', arch_flag: '--arch=x64', artifact_name: 'darwin-x64' },
               ],
               // Pinned to windows-2022 (not windows-latest) — that image bundles
               // Visual Studio '18' (2026), and the installed node-gyp doesn't

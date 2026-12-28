@@ -1091,7 +1091,9 @@ const PanelContentInner = ({ panelId }: { panelId: string }) => {
         action.predicate({ title: '' });
       }
     });
-    return <CookieJarScreen />;
+    // Keep the open editors mounted (hidden), as the other non-document tabs do. Without them every
+    // editor is destroyed here and rebuilt on the way back, which takes seconds for a large file.
+    return <>{cachedEditorsBlock}<CookieJarScreen /></>;
   }
 
   if (tabContent.type === "extensionDetails") {

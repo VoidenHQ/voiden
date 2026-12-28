@@ -2,7 +2,7 @@
  * View, edit and clear the stored cookies of the active project and environment.
  */
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { Toggle } from "@/core/cookies/Toggle";
@@ -36,6 +36,9 @@ interface Draft {
 }
 
 const api = () => (window as any).electron?.cookies;
+
+/** A big jar is drawn in pages: thousands of rows at once block the window for a second or more. */
+const PAGE_SIZE = 200;
 
 const emptyDraft: Draft = { name: "", value: "", domain: "", path: "/", secure: false };
 
@@ -78,6 +81,7 @@ export const CookieJarScreen = () => {
   const [confirmClear, setConfirmClear] = useState(false);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
+  const [limit, setLimit] = useState(PAGE_SIZE);
   // Changes each time the form is opened, so it remounts and takes focus (scrolling it into view).
   const [formKey, setFormKey] = useState(0);
 
@@ -109,12 +113,31 @@ export const CookieJarScreen = () => {
 
   const apply = (operations: unknown[]) => run(() => api().edit(operations));
 
+  // Grouped once, so a jar with many domains is not searched again for every domain.
+  const all = data?.cookies;
+  const groups = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    const byDomain = new Map<string, Cookie[]>();
+    for (const cookie of all ?? []) {
+      if (query && !`${cookie.domain} ${cookie.name}`.toLowerCase().includes(query)) continue;
+      const list = byDomain.get(cookie.domain);
+      if (list) list.push(cookie);
+      else byDomain.set(cookie.domain, [cookie]);
+    }
+    return [...byDomain.keys()].sort().map((domain) => [domain, byDomain.get(domain)!] as const);
+  }, [all, search]);
+
   if (!data) return null;
   if (!data.hasProject) return <div className="p-6 text-sm text-comment">Open a project to see its cookies.</div>;
 
-  const query = search.trim().toLowerCase();
-  const shown = data.cookies.filter((c) => !query || `${c.domain} ${c.name}`.toLowerCase().includes(query));
-  const domains = [...new Set(shown.map((c) => c.domain))].sort();
+  const matching = groups.reduce((sum, [, list]) => sum + list.length, 0);
+  // Only the first `limit` cookies are drawn; the rest wait behind "Show more".
+  let room = limit;
+  const visible = groups.flatMap(([domain, list]) => {
+    const part = list.slice(0, Math.max(room, 0));
+    room -= part.length;
+    return part.length > 0 ? [[domain, part] as const] : [];
+  });
 
   const submit = async () => {
     if (!draft) return;
@@ -165,7 +188,10 @@ export const CookieJarScreen = () => {
             className={`${inputClass} flex-1 basis-48`}
             placeholder="Search by domain or name"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setLimit(PAGE_SIZE);
+            }}
           />
           <button className={`${buttonClass} flex items-center gap-1`} onClick={() => openForm({ ...emptyDraft })}>
             <Plus size={12} /> Add cookie
@@ -208,19 +234,19 @@ export const CookieJarScreen = () => {
 
         {error && <p className="text-sm text-red-500">{error}</p>}
 
-        {domains.length === 0 && (
+        {groups.length === 0 && (
           <p className="text-sm text-comment">
             {data.cookies.length === 0 ? "No cookies yet. They appear here when a response sets one." : "No cookie matches the search."}
           </p>
         )}
 
-        {domains.map((domain) => (
+        {visible.map(([domain, list]) => (
           <section key={domain} className="border border-border rounded">
             <div className="flex items-center justify-between px-3 py-2 border-b border-border">
               <h2 className="m-0 text-sm font-medium break-all">{domain}</h2>
               <button className={buttonClass} onClick={() => apply([{ op: "clear", domain }])}>Clear domain</button>
             </div>
-            {shown.filter((c) => c.domain === domain).map((cookie) => (
+            {list.map((cookie) => (
               <div key={`${cookie.path} ${cookie.name}`} className="flex items-start gap-3 px-3 py-2 text-sm border-b border-border last:border-b-0">
                 <span className="w-1/4 min-w-[5rem] max-w-[10rem] shrink-0 break-all font-medium">{cookie.name}</span>
                 <span className="flex-1 min-w-0">
@@ -250,6 +276,15 @@ export const CookieJarScreen = () => {
             ))}
           </section>
         ))}
+
+        {matching > limit && (
+          <div className="flex items-center justify-between gap-2 text-sm text-comment">
+            <span>Showing {limit} of {matching} cookies</span>
+            <button className={buttonClass} onClick={() => setLimit((n) => n + PAGE_SIZE)}>
+              Show more
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

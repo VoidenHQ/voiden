@@ -298,7 +298,9 @@ jobs:
           - label: x86_64-linux
             os: ubuntu-latest
           - label: aarch64-darwin
-            os: macos-latest
+            # macos-15, not macos-latest: the macos-latest (macOS 26 arm64) pool
+            # had no capacity on the 2.5.1 release day.
+            os: macos-15
     runs-on: ${{ matrix.os }}
 
     steps:

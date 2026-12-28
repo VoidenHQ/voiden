@@ -134,6 +134,7 @@ echo ""
 # This must run before Step 9 builds @voiden/runner, because that step's
 # postbuild (build-runners.mjs) esbuild-bundles each plugin's runner.ts
 # straight out of the plugin's own node_modules.
+# Versions come from each plugin's lockfile: see scripts/install-plugin-deps.mjs.
 if [ "$SKIP_INSTALL" = true ]; then
   echo -e "${YELLOW}Skipping plugin dependency install (--skip-install)${NC}"
 else
@@ -144,10 +145,10 @@ else
     if [ ! -d "$PLUGIN_DIR/node_modules" ]; then
       PLUGIN_NAME=$(basename "$PLUGIN_DIR")
       echo -n "  $PLUGIN_NAME... "
-      if (cd "$PLUGIN_DIR" && npm install --no-package-lock --silent 2>/dev/null); then
+      if node scripts/install-plugin-deps.mjs "$PLUGIN_DIR"; then
         echo -e "${GREEN}installed${NC}"
       else
-        echo -e "${YELLOW}skipped (no deps or install failed)${NC}"
+        echo -e "${RED}install failed${NC}"
       fi
     fi
   done
@@ -185,16 +186,21 @@ if [ "$PLUGIN_COUNT" -gt 0 ]; then
 
     echo -n "  $PLUGIN_ID... "
 
-    # Deps are installed in Step 8; this is just a safety net in case a
-    # plugin was added to plugins/ after that step ran (e.g. --skip-install).
-    if [ ! -d "$PLUGIN_DIR/node_modules" ]; then
-      (cd "$PLUGIN_DIR" && npm install --no-package-lock --silent 2>/dev/null) || true
+    BUILD_OK=true
+
+    # Deps are installed in Step 8; this is just a safety net in case that
+    # failed, or a plugin was added to plugins/ after it ran (e.g. --skip-install).
+    # A plugin whose install fails counts as failed even if it still builds.
+    if [ ! -d "$PLUGIN_DIR/node_modules" ] && [ -f "$PLUGIN_DIR/package.json" ]; then
+      if ! node scripts/install-plugin-deps.mjs "$PLUGIN_DIR"; then
+        BUILD_OK=false
+        ((FAILED++)) || true
+      fi
     fi
 
-    BUILD_OK=true
     if ! (cd "$PLUGIN_DIR" && node build.mjs 2>/dev/null); then
+      $BUILD_OK && { ((FAILED++)) || true; }
       BUILD_OK=false
-      ((FAILED++)) || true
     fi
 
     # Also build main-process bundle if the plugin has one
