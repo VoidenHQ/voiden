@@ -1224,3 +1224,49 @@ select option {
   background-color: var(--menu-bg);
   color: var(--ui-fg);
 }
+
+/* Headers table: long descriptions show a few lines and end in "…" until expanded. */
+.ProseMirror td.voiden-desc-collapsed > p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+.ProseMirror td.voiden-desc-collapsed > p:nth-of-type(n + 2) {
+  display: none;
+}
+/* Show more / Show less: a small bordered button so it reads as a control, not as part of the text. */
+.ProseMirror .voiden-desc-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 1px 8px;
+  border: 1px solid var(--ui-line, rgba(128, 128, 128, 0.4));
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-secondary, var(--editor-fg));
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.6;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.ProseMirror .voiden-desc-toggle::after {
+  content: "\25BE"; /* down arrow: more */
+  font-size: 9px;
+}
+.ProseMirror .voiden-desc-toggle[data-state="open"]::after {
+  content: "\25B4"; /* up arrow: less */
+}
+.ProseMirror .voiden-desc-toggle:hover {
+  background: var(--ui-line, rgba(128, 128, 128, 0.2));
+  color: var(--editor-fg);
+}
+.ProseMirror .voiden-desc-toggle:focus-visible {
+  outline: 1px solid var(--accent, #3b82f6);
+  outline-offset: 1px;
+}
