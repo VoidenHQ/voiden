@@ -41,6 +41,7 @@ import { voidenExtensions } from "@/core/editors/voiden/extensions";
 import { prosemirrorToMarkdown } from "@/core/file-system/hooks";
 import { confirmAndSaveTab } from "@/core/stores/unsavedChangesDialogStore";
 import { BinaryFilePreview } from "./BinaryFilePreview";
+import { TempValuesBar, TempValuesButton } from "@/core/request-engine/components/TempValuesPanel";
 
 // Stable fallback so the `activeEditor` selector below can bail out to a
 // reference-equal value (see its useCallback) instead of a fresh object,
@@ -883,6 +884,11 @@ const PanelContentInner = ({ panelId }: { panelId: string }) => {
           )}
           {isVoidFile ? (
             <>
+              <TempValuesButton
+                tabId={activeDocTabContent!.tabId}
+                panelId={panelId}
+                source={activeDocTabContent!.source}
+              />
               <RunAllButton />
               <ActionMenu actionsToDisplay={actionsToDisplay} tab={activeDocTabContent} />
             </>
@@ -897,6 +903,13 @@ const PanelContentInner = ({ panelId }: { panelId: string }) => {
             })
           )}
         </div>}
+        {isVoidFile && activeDocTabContent && (
+          <TempValuesBar
+            tabId={activeDocTabContent.tabId}
+            panelId={panelId}
+            source={activeDocTabContent.source}
+          />
+        )}
         {isSearchOpen && (
           <div className="pb-1"><PersistentSearchPanel /></div>
         )}
