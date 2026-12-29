@@ -137,7 +137,13 @@ program
     // Points at THIS binary (voiden), not @voiden/mcp — mcp-stdio is the
     // hidden command below that actually serves the 6 fixed tools.
     const serverCommand: ServerCommand = { command: 'voiden', args: ['mcp-stdio', projectPath] }
-    const installed = installMcpIntegration(projectPath, targets, MCP_SKILL_MARKDOWN, serverCommand)
+    let installed: string[]
+    try {
+      installed = installMcpIntegration(projectPath, targets, MCP_SKILL_MARKDOWN, serverCommand)
+    } catch (err: any) {
+      console.error(`  ✗  ${err.message}`)
+      process.exit(2)
+    }
     if (installed.length === 0) {
       console.log('  Nothing to install.')
       return
