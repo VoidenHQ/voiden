@@ -18,6 +18,7 @@ import { usePluginStore } from "@/plugins";
 import { toast } from "@/core/components/ui/sonner";
 import { cn } from "@/core/lib/utils";
 import logo from "@/assets/logo-dark.png";
+import { showIfRemovalBlocked } from "@/core/extensions/removalBlockedStore";
 
 interface CustomLinkProps {
   href?: string;
@@ -340,7 +341,8 @@ export const ExtensionDetails = ({
     try {
       // deleteCache marks the plugin as uninstalled (clears isLocallyAvailable for bundled plugins too)
       // and removes the OTA bundle. No need to call setEnabled separately.
-      await coreExtApi()?.deleteCache?.(extensionData.id);
+      const res = await coreExtApi()?.deleteCache?.(extensionData.id);
+      if (showIfRemovalBlocked(res, extensionData.id, "remove")) return;
       await invalidateCoreState();
       toast.success(`${extensionData.name} removed. Click Install to re-download.`);
     } catch {

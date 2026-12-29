@@ -20,6 +20,7 @@ import { toast } from "@/core/components/ui/sonner";
 import { Tip } from "@/core/components/ui/Tip";
 import logo from "@/assets/logo-dark.png";
 import { revealPluginsTab } from "@/core/extensions/utils/revealPluginsTab";
+import { showIfRemovalBlocked } from "@/core/extensions/removalBlockedStore";
 
 // Module-level timestamps — survive component unmount/remount.
 let _lastRegistryFetch = 0;
@@ -237,7 +238,8 @@ const ExtensionItem = ({ extension }: { extension: Extension }) => {
     setIsUninstallingCore(true);
     try {
       const coreExtApi = (window as any).electron?.coreExtensions;
-      await coreExtApi?.deleteCache?.(extension.id);
+      const res = await coreExtApi?.deleteCache?.(extension.id);
+      if (showIfRemovalBlocked(res, extension.id, "remove")) return;
       await toggleEnabledMutation.mutateAsync({ extensionId: extension.id, enabled: false });
       toast.success(`${extension.name} removed. Click Install to re-download.`);
     } catch {

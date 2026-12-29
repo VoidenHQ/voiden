@@ -311,6 +311,34 @@ function _notifyRenderer(result: MainProcessExtensionResult): void {
   }
 }
 
+/** What a plugin reports when it still has live background work (see getActiveRemovalBlockers). */
+export interface RemovalBlockers {
+  count: number;
+  /** Short noun phrase for the dialog, e.g. "scheduled APIs". */
+  label?: string;
+}
+
+/**
+ * Ask a loaded plugin whether removing or disabling it now would leave work running that the
+ * user can no longer see (e.g. OS-level scheduled jobs). Plugins opt in by exposing an optional
+ * `getActiveRemovalBlockers()`; the published SDK type doesn't have it yet, hence the cast.
+ * Must be called BEFORE the plugin is unloaded. A plugin that isn't loaded, doesn't implement
+ * the hook, or throws never blocks.
+ */
+export async function getRemovalBlockers(extensionId: string): Promise<RemovalBlockers | null> {
+  const loaded = loadedPlugins.find((p) => p.extensionId === extensionId);
+  const hook = (loaded?.plugin as { getActiveRemovalBlockers?: () => RemovalBlockers | null | Promise<RemovalBlockers | null> } | undefined)
+    ?.getActiveRemovalBlockers;
+  if (!hook) return null;
+  try {
+    const res = await hook.call(loaded!.plugin);
+    return res && res.count > 0 ? res : null;
+  } catch (err) {
+    logger.error("plugin", `[ExtensionLoader] getActiveRemovalBlockers failed for ${extensionId}`, { error: String(err) });
+    return null;
+  }
+}
+
 /**
  * Unload the main-process plugin for a single extension, removing its IPC
  * handlers and variable providers. Called on uninstall and before a reload.

@@ -4,7 +4,7 @@ import path from 'node:path'
 import fs from 'node:fs/promises'
 import { existsSync, watch, readFileSync } from 'node:fs'
 import { coreExtensions, fetchAndUpdateCoreRegistry, remoteVersions, remoteVoidenVersions, remoteNewPlugins, remoteCommunityIds } from '../config/coreExtensions'
-import { getMainProcessExtensionResults } from '../extensionLoader'
+import { getMainProcessExtensionResults, getRemovalBlockers } from '../extensionLoader'
 import { coreCacheDir, githubCachePath, coreUninstalledPath } from '../extension/paths'
 import { fetchPluginRegistry } from '../extension/pluginRegistry'
 import { markRestoreWindowsOnRelaunch } from '../launchRestore'
@@ -627,9 +627,12 @@ export function registerCoreExtensionsIpcHandlers(): void {
   })
 
   /** Delete the OTA-cached bundle for a core plugin and mark it as user-uninstalled. */
-  ipcMain.handle('coreExtensions:deleteCache', async (_event, pluginId: string): Promise<void> => {
+  ipcMain.handle('coreExtensions:deleteCache', async (_event, pluginId: string): Promise<{ blocked: true; count: number; label?: string } | void> => {
     // The id is joined onto the cache folder and deleted recursively below.
     if (!isSafePathSegment(pluginId)) throw new Error('Invalid plugin id')
+    // Refuse while the plugin still has live background work (e.g. scheduled APIs).
+    const blocked = await getRemovalBlockers(pluginId)
+    if (blocked) return { blocked: true, ...blocked }
     const cacheDir = getCacheDir()
     // Mark as uninstalled so bundled plugins also show the Install button after removal.
     try {

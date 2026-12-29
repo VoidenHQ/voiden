@@ -51,6 +51,7 @@ import { initializeTheme } from "./utils/themeLoader";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 // import Plausible from "plausible-tracker";
 import { Toaster } from "@/core/components/ui/sonner";
+import { RemovalBlockedDialog } from "@/core/extensions/components/RemovalBlockedDialog";
 import { routeTree } from "./routeTree.gen";
 import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
 import { AppErrorBoundary } from "@/core/components/ErrorBoundary";
@@ -147,6 +148,7 @@ document.addEventListener("DOMContentLoaded", async function () {
         <AppErrorBoundary>
           <QueryClientProvider client={queryClient}>
             <RouterProvider router={router} />
+            <RemovalBlockedDialog />
             {/* <ReactQueryDevtools /> */}
           </QueryClientProvider>
           <Toaster position="bottom-right" />
