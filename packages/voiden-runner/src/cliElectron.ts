@@ -115,6 +115,19 @@ export function replaceCliVariables(
   })
 }
 
+/**
+ * Every variable source a request's own fields are resolved from. Plugins get it too, for values
+ * they encode before the executor sees them (Basic auth).
+ */
+export function resolveCliVariables(
+  text: string,
+  env: Record<string, string>,
+  runtimeVars: Record<string, any> = {},
+  data?: Record<string, string>,
+): string {
+  return replaceCliVariables(replaceDataVars(text, data), env, runtimeVars)
+}
+
 function buildCliSecureAdapter(params: {
   env: Record<string, string>
   runtimeVars: Record<string, any>
@@ -129,7 +142,7 @@ function buildCliSecureAdapter(params: {
 }): SecureRequestAdapter {
   const { env, runtimeVars, data, projectRoot, network, followRedirects, timeoutMs, signal, cookieJar } = params
   const replaceVar = (text: string) =>
-    Promise.resolve(replaceCliVariables(replaceDataVars(text, data), env, runtimeVars))
+    Promise.resolve(resolveCliVariables(text, env, runtimeVars, data))
 
   return {
     replaceVar,

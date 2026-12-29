@@ -29,7 +29,7 @@ import {
 } from '@voiden/executors'
 import type { PipelineResponse, LinkedBlockResolver } from '@voiden/executors'
 import { MemoryJar, type FileJar } from '@voiden/executors'
-import { createCliElectron, createCliScriptSendRequest, type CookieRow } from './cliElectron.js'
+import { createCliElectron, createCliScriptSendRequest, resolveCliVariables, type CookieRow } from './cliElectron.js'
 import type { CliNetworkOptions } from './dispatcher.js'
 import { loadEnabledPlugins } from './plugins/loader.js'
 import { getInstalledPluginInfo } from './plugins/versionInfo.js'
@@ -502,8 +502,10 @@ export async function runVoidFile(
 
     // 3. Inject CLI env + runtime vars + script sub-request helper so scripting hooks
     //    can access them via editor.__cliEnv, editor.__cliVars, and editor.__cliSendRequest.
+    //    editor.__cliReplaceVariables substitutes {{...}} the way the request's headers are.
     ;(editor as any).__cliEnv         = env
     ;(editor as any).__cliVars        = runtimeVars   // shared reference — mutations propagate
+    ;(editor as any).__cliReplaceVariables = (text: string) => resolveCliVariables(text, env, runtimeVars, options.data)
     ;(editor as any).__cliCookies     = cookieJar     // → voiden.cookies in scripts
     ;(editor as any).__cliIteration   = scriptIteration(options.iteration, options.data) // → voiden.iteration in scripts
     const requestJar = cookieJarTurnedOff(normalizedBlocks) ? undefined : cookieJar
