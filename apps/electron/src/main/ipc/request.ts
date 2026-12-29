@@ -3,7 +3,7 @@ import { Blob } from "node:buffer";
 import type { Agent, ProxyAgent } from "undici";
 import { request as undiciRequest, WebSocket, fetch, FormData } from "undici";
 import { getSettings } from "../settings";
-import { replaceVariablesSecure, substituteVariablesInText } from "../env";
+import { replaceVariablesSecure, substituteVariablesInText, getSessionAskVariables } from "../env";
 import { getActiveProject } from "../state";
 import { requestCookieJar } from "../cookies";
 import fs from "fs/promises";
@@ -632,8 +632,8 @@ function createElectronSecureAdapter(params: {
         replaceVariablesSecure(text, activeProject, requestFilePath, event, variablesOverlay)
     : (text: string) =>
         Promise.resolve(
-          variablesOverlay
-            ? substituteVariablesInText(text, { processVars: variablesOverlay })
+          variablesOverlay || Object.keys(getSessionAskVariables()).length > 0
+            ? substituteVariablesInText(text, { processVars: variablesOverlay, askVars: getSessionAskVariables() })
             : text,
         );
 

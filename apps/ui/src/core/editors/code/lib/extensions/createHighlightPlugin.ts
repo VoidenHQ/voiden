@@ -23,6 +23,7 @@ function applyHighlighting(view: EditorView, envData: Record<string, string>, pr
     const end = start + matchedText.length;
     const variableName = match[1].trim();
 
+    const isAskVariable = variableName.startsWith('?');
     const isFakerVariable = variableName.startsWith('$faker');
     const isProcessVariable = variableName.startsWith('process');
 
@@ -50,10 +51,12 @@ function applyHighlighting(view: EditorView, envData: Record<string, string>, pr
     let className: string;
     const attributes: Record<string, string> = {
       "data-variable": variableName,
-      "data-variable-type": isFakerVariable ? "faker" : isProcessVariable ? "process" : "env",
+      "data-variable-type": isAskVariable ? "ask" : isFakerVariable ? "faker" : isProcessVariable ? "process" : "env",
     };
 
-    if (isFakerVariable) {
+    if (isAskVariable) {
+      className = styleClasses.cyan;
+    } else if (isFakerVariable) {
       className = styleClasses.cyan;
     } else if (isProcessVariable) {
       const processKey = variableName.replace('process.', '');

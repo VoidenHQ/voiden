@@ -8,6 +8,28 @@ import YAML from "yaml";
 import { loadFolderEnv, parseEnvContent } from "./folderEnv";
 import { resolveProviderVariables } from "./variableProviders";
 
+// Ask-at-send values ({{?name}}) typed by the user for this app session.
+// Kept in memory only — never written to the project file or env files.
+const sessionAskVariables = new Map<string, string>();
+
+/** Remember ask-at-send values for the rest of this main-process session. */
+export function setSessionAskVariables(values: Record<string, string> | undefined): void {
+  if (!values || typeof values !== "object") return;
+  for (const [key, value] of Object.entries(values)) {
+    if (typeof value === "string") sessionAskVariables.set(key, value);
+  }
+}
+
+/** Current ask-at-send session values, for substitution at send time. */
+export function getSessionAskVariables(): Record<string, string> {
+  return Object.fromEntries(sessionAskVariables);
+}
+
+/** Test/session-reset helper. */
+export function clearSessionAskVariables(): void {
+  sessionAskVariables.clear();
+}
+
 /**
  * Type definitions for YAML environment system
  */
@@ -550,9 +572,10 @@ export function substituteVariablesInText(
     env?: Record<string, string>;
     processVars?: Record<string, any>;
     providerValues?: Map<string, string>;
+    askVars?: Record<string, string>;
   },
 ): string {
-  const { env = {}, processVars = {}, providerValues } = options;
+  const { env = {}, processVars = {}, providerValues, askVars = {} } = options;
 
   return text.replace(/\{\{([^}]+)\}\}/g, (match, varName) => {
     const trimmedVarName = varName.trim();
@@ -560,6 +583,12 @@ export function substituteVariablesInText(
     // Skip faker variables - they should already be replaced by Stage 5 faker hook
     if (trimmedVarName.startsWith("$faker.")) {
       return match;
+    }
+
+    // Handle {{?name}} — ask-at-send values entered for this session
+    if (trimmedVarName.startsWith("?")) {
+      const askKey = trimmedVarName.slice(1).trim();
+      return Object.prototype.hasOwnProperty.call(askVars, askKey) ? askVars[askKey] : match;
     }
 
     // Handle {{process.xxx}} — resolve from runtime variables
@@ -640,12 +669,21 @@ export async function replaceVariablesSecure(
     env,
   });
 
-  return substituteVariablesInText(text, { env, processVars, providerValues });
+  return substituteVariablesInText(text, { env, processVars, providerValues, askVars: getSessionAskVariables() });
 }
 
 /**
  * IPC handler for variable replacement in Electron's main process.
  */
+/**
+ * Store ask-at-send values entered in the UI for this session. Values stay in
+ * main-process memory only; they are never persisted to disk.
+ */
+ipcMain.handle("env:setAskVariables", async (_event, values: Record<string, string>) => {
+  setSessionAskVariables(values);
+  return true;
+});
+
 ipcMain.handle("env:replaceVariables", async (event, text: string, requestFilePath?: string, environment?: NamedEnvironment) => {
   const activeProject = await getActiveProject(event);
   if (!activeProject) {

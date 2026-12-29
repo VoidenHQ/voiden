@@ -85,6 +85,16 @@ describe("validateResolvedStrings", () => {
     }
   });
 
+  it("voiden test : returns an actionable error for ask-at-send variables", () => {
+    const result = validateResolvedStrings(["https://api.example.com/users/{{?otp}}"]);
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.unresolved).toEqual(["?otp"]);
+      expect(result.message).toContain("unresolved ask-at-send variable(s): `otp`");
+    }
+  });
+
   it("voiden test : passes when resolved payload has no blocking templates", () => {
     const result = validateResolvedStrings([
       "https://api.example.com/users",

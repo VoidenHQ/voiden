@@ -103,6 +103,11 @@ export function replaceCliVariables(
     const key = rawKey.trim()
     if (key.startsWith('$faker.')) return match
 
+    if (key.startsWith('?')) {
+      const askKey = key.slice(1).trim()
+      return askKey && Object.prototype.hasOwnProperty.call(env, askKey) ? env[askKey] : match
+    }
+
     if (key.startsWith('process.')) {
       const value = resolveProcessVarValue(runtimeVars, key.slice('process.'.length))
       if (value !== undefined && value !== null) {

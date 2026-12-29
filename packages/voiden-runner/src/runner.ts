@@ -231,6 +231,10 @@ function fillVarsForDisplay(text: string, env: Record<string, string>, runtimeVa
       const v = runtimeVars[key.slice('process.'.length)]
       return v === undefined ? match : String(v)
     }
+    if (key.startsWith('?')) {
+      const askKey = key.slice(1).trim()
+      return askKey && Object.prototype.hasOwnProperty.call(env, askKey) ? env[askKey] : match
+    }
     return env[key] ?? match
   })
 }
