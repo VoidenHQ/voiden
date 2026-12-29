@@ -1367,6 +1367,73 @@ export function registerGitIpcHandlers() {
     return { success: true };
   });
 
+  // Read staged copies of the given files (index blob, not the working tree),
+  // so the pre-commit secret check inspects exactly what will be committed.
+  ipcMain.handle("git:getStagedFiles", async (event: IpcMainInvokeEvent, files: string[], repo?: string | null) => {
+    const activeProject = await getGitRepoPath(event, repo);
+    if (!activeProject) return [];
+    if (!(await getCachedIsRepo(activeProject))) return [];
+    const git = getSharedGit(activeProject);
+    const results: Array<{ path: string; content: string }> = [];
+    for (const file of files) {
+      if (!file.endsWith(".void")) continue;
+      try {
+        // `:path` reads the index; simple-git only strips the trailing newline
+        // when trimmed is requested, so pipe the raw blob and keep it exact.
+        const content = await git.show([`:${file.replace(/\\/g, "/")}`]);
+        results.push({ path: file, content });
+      } catch {
+        // Missing from the index (e.g. deleted or conflicted) — nothing to scan.
+      }
+    }
+    return results;
+  });
+
+  // Replace a staged file's index entry with edited content, and also update
+  // the working-tree copy when it still matches the staged version (no
+  // unrelated unstaged edits), so the secret move does not leave the literal
+  // in the file or a stale staged blob behind.
+  ipcMain.handle("git:updateStagedFile", async (event: IpcMainInvokeEvent, file: string, content: string, repo?: string | null) => {
+    const activeProject = await getGitRepoPath(event, repo);
+    if (!activeProject) throw new Error("No active project selected.");
+    if (!(await getCachedIsRepo(activeProject))) throw new Error("Not a git repository");
+    const git = getSharedGit(activeProject);
+    const normalized = file.replace(/\\/g, "/");
+    const filePath = path.join(activeProject, file);
+    let previousStaged: string | null = null;
+    try {
+      previousStaged = await git.show([`:${normalized}`]);
+    } catch {
+      previousStaged = null;
+    }
+    let mode = "100644";
+    try {
+      const entry = (await git.raw(["ls-files", "-s", "--", normalized])).trim();
+      const parsedMode = entry.split(/\s+/)[0];
+      if (/^100(644|755)$/.test(parsedMode)) mode = parsedMode;
+    } catch {
+      // keep default mode
+    }
+    const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "voiden-staged-"));
+    const tmpFile = path.join(tmpDir, "content");
+    try {
+      await fs.promises.writeFile(tmpFile, content, "utf8");
+      const hash = (await git.raw(["hash-object", "-w", "--no-filters", "--", tmpFile])).trim();
+      if (!hash) throw new Error("Could not hash the updated file.");
+      await git.raw(["update-index", "--add", "--cacheinfo", `${mode},${hash},${normalized}`]);
+    } finally {
+      await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    }
+    if (previousStaged !== null) {
+      const onDisk = await fs.promises.readFile(filePath, "utf8").catch(() => null);
+      if (onDisk === previousStaged) {
+        await fs.promises.writeFile(filePath, content, "utf8");
+      }
+    }
+    invalidateGitCache(activeProject);
+    return { success: true };
+  });
+
   // Resolve a conflict in a binary file by keeping one whole version (#610).
   // When the chosen side deleted the file, keeping it means removing the file.
   ipcMain.handle("git:resolveBinaryConflict", async (event: IpcMainInvokeEvent, file: string, side: "current" | "incoming", repo?: string | null) => {
