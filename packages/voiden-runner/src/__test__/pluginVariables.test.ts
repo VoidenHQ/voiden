@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import net from 'node:net'
 import os from 'node:os'
@@ -7,6 +7,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 // A plugin that encodes a value (Basic auth) has to substitute variables itself, the same way
 // the request's own headers are substituted.
+
+// Sending the request needs the bundled REST runner, which is only there once the plugins are built.
+const haveRunner = existsSync(path.resolve(__dirname, '../../bundled-runners/voiden-rest-api-runner.js'))
 
 let server: http.Server
 let base = ''
@@ -28,6 +31,7 @@ exports.default = (context) => ({
 `
 
 beforeAll(async () => {
+  if (!haveRunner) return
   dir = mkdtempSync(path.join(os.tmpdir(), 'voiden-runner-pluginvars-'))
   process.env.HOME = dir
   // A cached runner under a core plugin's id replaces the bundled copy, with no catalogue lookup.
@@ -55,7 +59,7 @@ afterAll(async () => {
   if (server) await new Promise((resolve) => server.close(resolve))
 })
 
-describe('variable substitution offered to plugins', () => {
+describe.skipIf(!haveRunner)('variable substitution offered to plugins', () => {
   it('resolves env, runtime and data variables and leaves unknown ones', async () => {
     const file = path.join(dir, 'probe.void')
     writeFileSync(file, `---
