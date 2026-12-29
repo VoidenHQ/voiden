@@ -94,8 +94,9 @@ export const filesApi = {
     targetPath: string,
     fileName: string,
     fileData: Uint8Array,
-  ): Promise<{ success: boolean; error?: string }> =>
-    ipcRenderer.invoke("files:drop", targetPath, fileName, fileData),
+    overwrite?: boolean,
+  ): Promise<{ success: boolean; exists?: boolean; error?: string }> =>
+    ipcRenderer.invoke("files:drop", targetPath, fileName, fileData, overwrite),
   dropFolder: (
     targetPath: string,
     sourcePath: string,

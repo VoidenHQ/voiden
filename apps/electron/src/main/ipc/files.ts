@@ -680,8 +680,9 @@ export function registerFileIpcHandlers() {
       targetPath: string,
       fileName: string,
       fileData: Uint8Array,
+      overwrite?: boolean,
     ) => {
-      const result = await dropFiles(targetPath, fileName, fileData);
+      const result = await dropFiles(targetPath, fileName, fileData, overwrite);
       treeResultCache.clear();
       return result;
     },

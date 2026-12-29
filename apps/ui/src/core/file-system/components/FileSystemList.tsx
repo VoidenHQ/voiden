@@ -22,6 +22,8 @@ import { usePanelStore } from "@/core/stores/panelStore";
 import { useRevealInExplorerStore } from "@/core/stores/revealInExplorerStore";
 import { emitPluginEvent, getContextMenuItems } from "@/plugins";
 import { useSettings } from "@/core/settings/hooks/useSettings";
+import { dropExternalFile } from "@/core/file-system/utils/dropExternalFile";
+import { invalidateAllPanelTabContent } from "@/core/file-system/utils/invalidateAllPanelTabContent";
 
 import { ExtendedFileTree } from "./FileSystemList/types";
 import { DragOverContext, TreeActionsContext } from "./FileSystemList/contexts";
@@ -980,10 +982,11 @@ export const FileSystemList = () => {
 
     try {
       for (const file of regularFiles) {
-        const arrayBuffer = await file.arrayBuffer();
-        const uint8Array = new Uint8Array(arrayBuffer);
-        const result = await window.electron?.files.drop(rootPath, file.name, uint8Array);
-        if (!result) throw new Error(`Failed to upload ${file.name}`);
+        await dropExternalFile(rootPath, file, async () => {
+          await refreshDir(rootPath);
+          invalidateAllPanelTabContent(queryClient);
+          queryClient.invalidateQueries({ queryKey: ["env"] });
+        });
       }
       for (const folderPath of folderPaths) {
         const result = await window.electron?.files.dropFolder(rootPath, folderPath);
@@ -1426,14 +1429,3 @@ export const FileSystemList = () => {
     </div>
   );
 };
-
-function invalidateAllPanelTabContent(queryClient: ReturnType<typeof useQueryClient>) {
-  for (const panelId of ["main", "right"]) {
-    const panelTabs = queryClient.getQueryData<{ tabs: { id: string; source: string | null }[]; activeTabId: string }>(["panel:tabs", panelId]);
-    for (const tab of panelTabs?.tabs ?? []) {
-      if (tab.source) {
-        queryClient.invalidateQueries({ queryKey: ["tab:content", panelId, tab.id] });
-      }
-    }
-  }
-}
