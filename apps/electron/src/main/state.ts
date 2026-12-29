@@ -35,7 +35,7 @@ import { updateFileWatcher } from "./fileWatcher";
 import { windowManager } from "./windowManager";
 import { getSettings } from "./settings";
 import { recomposeAndInstall } from "./skillsInstaller";
-import { reloadMainProcessExtension, unloadMainProcessExtension } from "./extensionLoader";
+import { getRemovalBlockers, reloadMainProcessExtension, unloadMainProcessExtension } from "./extensionLoader";
 import { logger } from "./logger";
 import { SNIFF_BYTES, looksBinary } from "./fileKind";
 import { getShells } from "./shells";
@@ -1297,6 +1297,9 @@ export const ipcStateHandlers = () => {
   });
 
   ipcMain.handle("extensions:uninstall", async (_, extensionId: string) => {
+    // Ask the plugin first: once it is unloaded it can no longer report what it left running.
+    const blocked = await getRemovalBlockers(extensionId);
+    if (blocked) return { success: false, blocked: true, ...blocked };
     const appState = getAppState();
 
     removeExtensionTabsFromLayout(appState.unsaved.layout, extensionId);
@@ -1316,6 +1319,8 @@ export const ipcStateHandlers = () => {
   });
 
   ipcMain.handle("extensions:uninstallCore", async (_, pluginId: string) => {
+    const blocked = await getRemovalBlockers(pluginId);
+    if (blocked) return { success: false, blocked: true, ...blocked };
     const appState = getAppState();
     removeExtensionTabsFromLayout(appState.unsaved.layout, pluginId);
     for (const dir of Object.values(appState.directories)) {
@@ -1339,6 +1344,11 @@ export const ipcStateHandlers = () => {
   ipcMain.handle(
     "extensions:setEnabled",
     async (_, extensionId: string, enabled: boolean) => {
+      // Disabling unloads the plugin, so check before touching any state.
+      if (!enabled) {
+        const blocked = await getRemovalBlockers(extensionId);
+        if (blocked) return { extensionId, enabled: true, blocked: true, ...blocked };
+      }
       const appState = getAppState();
       const ext = appState.extensions.find((e) => e.id === extensionId);
       if (ext) {
