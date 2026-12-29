@@ -95,12 +95,36 @@ function ensureMcpJsonGitignored(projectPath: string): void {
   fs.writeFileSync(gitignorePath, content, 'utf-8')
 }
 
+function isPlainObject(value: unknown): value is Record<string, any> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+// Throws rather than falling back to {} when the file can't be used: the
+// caller writes the result back, so a fallback would wipe the user's other
+// servers. A missing or empty file is a fresh config.
+function readClaudeMcpConfig(configPath: string): Record<string, any> {
+  if (!fs.existsSync(configPath)) return {}
+  const content = fs.readFileSync(configPath, 'utf-8').replace(/^\uFEFF/, '')
+  if (!content.trim()) return {}
+
+  let config: unknown
+  try {
+    config = JSON.parse(content)
+  } catch {
+    throw new Error(`.mcp.json has invalid JSON. Fix it and try again: ${configPath}`)
+  }
+  if (!isPlainObject(config)) {
+    throw new Error(`.mcp.json must contain a JSON object. Fix it and try again: ${configPath}`)
+  }
+  if (config.mcpServers !== undefined && !isPlainObject(config.mcpServers)) {
+    throw new Error(`"mcpServers" in .mcp.json must be an object. Fix it and try again: ${configPath}`)
+  }
+  return config
+}
+
 export function registerClaudeMcpServer(projectPath: string, serverCommand?: ServerCommand): void {
   const configPath = claudeMcpConfigPath(projectPath)
-  let config: any = {}
-  if (fs.existsSync(configPath)) {
-    try { config = JSON.parse(fs.readFileSync(configPath, 'utf-8')) } catch { config = {} }
-  }
+  const config = readClaudeMcpConfig(configPath)
   config.mcpServers = config.mcpServers ?? {}
   config.mcpServers[SERVER_NAME] = serverCommand ?? defaultServerCommand(projectPath)
   fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n', 'utf-8')
@@ -111,7 +135,7 @@ export function unregisterClaudeMcpServer(projectPath: string): void {
   const configPath = claudeMcpConfigPath(projectPath)
   if (!fs.existsSync(configPath)) return
   try {
-    const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
+    const config = readClaudeMcpConfig(configPath)
     if (config.mcpServers && SERVER_NAME in config.mcpServers) {
       delete config.mcpServers[SERVER_NAME]
       fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n', 'utf-8')
@@ -120,11 +144,9 @@ export function unregisterClaudeMcpServer(projectPath: string): void {
 }
 
 export function isClaudeMcpRegistered(projectPath: string): boolean {
-  const configPath = claudeMcpConfigPath(projectPath)
-  if (!fs.existsSync(configPath)) return false
   try {
-    const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
-    return Boolean(config?.mcpServers?.[SERVER_NAME])
+    const config = readClaudeMcpConfig(claudeMcpConfigPath(projectPath))
+    return Boolean(config.mcpServers?.[SERVER_NAME])
   } catch {
     return false
   }
