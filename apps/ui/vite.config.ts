@@ -26,6 +26,7 @@ export default defineConfig(async () => ({
       "@": path.resolve(__dirname, "./src"),
       "@voiden/sdk": path.resolve(__dirname, "../../packages/sdk/src"),
       "@voiden/shared": path.resolve(__dirname, "../../packages/shared/src"),
+      "@voiden/executors/inherited-config": path.resolve(__dirname, "../../packages/executors/src/inheritedConfig.ts"),
     },
   },
   clearScreen: false,

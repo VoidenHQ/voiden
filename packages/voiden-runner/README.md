@@ -503,6 +503,41 @@ session keep their iteration, so `report generate` shows it too.
 
 ---
 
+## Inherited settings
+
+Ancestor folders can hold a `.voiden-inherited.void` file with shared blocks —
+headers, a query table, auth, options, cookies and other configuration — that
+every `.void` file below it inherits. `voiden-runner` applies them with the
+same rules as the Voiden app:
+
+- The closest folder with a block type wins.
+- A block type already present in the request file is never overridden by an
+  inherited one — the request file wins completely.
+- An auth block set to `inherit` or `none` uses the nearest inherited auth
+  block instead.
+- Request separators and linked block/file pointers are not inherited.
+
+Inherited files are not run as requests when a directory is scanned.
+
+```text
+workspace/
+  .voiden-inherited.void      # shared by every request in the workspace
+  api/
+    .voiden-inherited.void    # overrides the workspace one for api/ requests
+    users/
+      get-user.void
+```
+
+The app's default `.gitignore` excludes `.voiden-inherited.void` because it
+often holds local values. For a CI run that should use inherited settings,
+make sure the file is present in the checkout: force-add it once
+(`git add -f .voiden-inherited.void`), or add `!.voiden-inherited.void` after
+the ignore line in `.gitignore` so it can be committed normally. Once tracked,
+the ignore rule no longer excludes it; alternatively copy the file into the
+CI workspace before running.
+
+---
+
 ## Sessions & Persistence
 
 By default, `voiden-runner` operates in a **stateful session**. This means it

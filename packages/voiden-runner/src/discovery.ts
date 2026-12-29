@@ -6,8 +6,13 @@
  */
 
 import { existsSync, statSync } from 'fs'
-import { resolve } from 'path'
+import { basename, resolve } from 'path'
 import { readdir } from 'fs/promises'
+import { INHERITED_CONFIG_FILENAME } from '@voiden/executors'
+
+function isInheritedConfig(path: string): boolean {
+  return basename(path) === INHERITED_CONFIG_FILENAME
+}
 
 /** Recursively collect all .void files under a directory. */
 export async function collectVoidFiles(inputPath: string): Promise<string[]> {
@@ -16,7 +21,7 @@ export async function collectVoidFiles(inputPath: string): Promise<string[]> {
 
   const stat = statSync(abs)
   if (stat.isFile()) {
-    return abs.endsWith('.void') ? [abs] : []
+    return abs.endsWith('.void') && !isInheritedConfig(abs) ? [abs] : []
   }
 
   if (stat.isDirectory()) {
@@ -26,7 +31,7 @@ export async function collectVoidFiles(inputPath: string): Promise<string[]> {
       const full = resolve(abs, entry.name)
       if (entry.isDirectory()) {
         results.push(...(await collectVoidFiles(full)))
-      } else if (entry.isFile() && entry.name.endsWith('.void')) {
+      } else if (entry.isFile() && entry.name.endsWith('.void') && !isInheritedConfig(full)) {
         results.push(full)
       }
     }
@@ -44,7 +49,7 @@ export async function resolveFiles(patterns: string[]): Promise<string[]> {
       const dir = resolve(pattern.replace(/\/?\*.*$/, '') || '.')
       const entries = await readdir(dir, { withFileTypes: true })
       for (const entry of entries) {
-        if (entry.isFile() && entry.name.endsWith('.void')) {
+        if (entry.isFile() && entry.name.endsWith('.void') && !isInheritedConfig(entry.name)) {
           resolved.push(resolve(dir, entry.name))
         }
       }
