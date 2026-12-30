@@ -213,7 +213,8 @@ declare global {
           targetPath: string,
           fileName: string,
           fileData: Uint8Array,
-        ) => Promise<{ success: boolean; error?: string }>;
+          overwrite?: boolean,
+        ) => Promise<{ success: boolean; exists?: boolean; error?: string }>;
         dropFolder: (
           targetPath: string,
           sourcePath: string,
