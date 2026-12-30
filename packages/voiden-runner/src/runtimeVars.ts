@@ -167,7 +167,7 @@ function byPath(obj: any, path: string): any {
     }
 
     // Key-value array (headers, queryParams, etc.)
-    if (Array.isArray(cur) && cur[0] != null && 'key' in cur[0]) {
+    if (Array.isArray(cur) && cur[0] !== null && typeof cur[0] === 'object' && 'key' in cur[0]) {
       // set-cookie needs cookie-name navigation; parse all entries into a structured map
       if (raw.toLowerCase() === 'set-cookie') {
         cur = parseSetCookies(cur)
