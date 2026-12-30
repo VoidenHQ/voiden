@@ -235,6 +235,8 @@ export const useSendRestRequest = (_editor: Editor) => {
       }
 
       const split = splitDocumentIntoSections(docForCounting);
+      // Requests of linked files count as sections too, so their ids are looked up in the expanded document.
+      const sectionDoc = hasLinkedFiles ? editor.schema.nodeFromJSON(docForCounting) : editor.state.doc;
       const executableSections = await getExecutableSectionIndices(split);
 
       // A data block runs every request once per row of its data file.
@@ -303,6 +305,7 @@ export const useSendRestRequest = (_editor: Editor) => {
         // section 0 (both get cleared after each response/error).
         useResponseStore.getState().setCurrentRequestTabId(tabId);
         useResponseStore.getState().setCurrentRequestSectionIndex(sectionIdx);
+        if (tabId) useResponseRunsStore.getState().noteSection(tabId, sectionIdx, sectionIdAt(sectionDoc, sectionIdx));
         try {
           const response = await requestOrchestrator.executeRequest(
             editor,
@@ -398,6 +401,9 @@ export const useSendRestRequest = (_editor: Editor) => {
         useResponseStore.getState().setLoading(true, activeDocument?.id);
         useResponseStore.getState().setCurrentRequestTabId(activeDocument?.id ?? null);
       };
+      if (activeDocument?.id) {
+        useResponseRunsStore.getState().noteSection(activeDocument.id, sectionIndex, sectionIdAt(editor.state.doc, sectionIndex));
+      }
       abortControllerRef.current = new AbortController();
       try {
         await requestOrchestrator.executeRequest(

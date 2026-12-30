@@ -935,6 +935,8 @@ export function ResponsePanelContainer() {
                             if (handle) viewerRefs.current.set(`${tabId}:0`, handle);
                             else viewerRefs.current.delete(`${tabId}:0`);
                           }}
+                          tabId={tabId}
+                          sectionIndex={sections[0].sectionIndex}
                           content={sections[0].response.responseDoc}
                           preferredActiveNode={getActiveResponseNodeForTab(tabId)}
                           onActiveNodeChange={getNodeChangeCallback(tabId)}
@@ -1196,6 +1198,8 @@ export function ResponsePanelContainer() {
                                     if (handle) viewerRefs.current.set(`${tabId}:${sectionIndex}`, handle);
                                     else viewerRefs.current.delete(`${tabId}:${sectionIndex}`);
                                   }}
+                                  tabId={tabId}
+                                  sectionIndex={sectionIndex}
                                   content={doc}
                                   preferredActiveNode={getActiveResponseNodeForTab(tabId)}
                                   onActiveNodeChange={getNodeChangeCallback(tabId)}
