@@ -496,6 +496,7 @@ declare global {
           requestFilePath?: string,
           environment?: { name: string; profile: string },
         ) => Promise<string>;
+        setAskVariables: (values: Record<string, string>) => Promise<boolean>;
         forRequest: (requestFilePath: string) => Promise<Record<string, string>>;
         getKeys: (requestFilePath?: string) => Promise<string[]>;
         getYamlTrees: (profile?: string) => Promise<{

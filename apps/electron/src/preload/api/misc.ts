@@ -243,6 +243,9 @@ export const envApi = {
    */
   replaceVariables: (text: string, requestFilePath?: string, environment?: { name: string; profile: string }) =>
     ipcRenderer.invoke("env:replaceVariables", text, requestFilePath, environment),
+  /** Remember ask-at-send values ({{?name}}) for this app session only. */
+  setAskVariables: (values: Record<string, string>) =>
+    ipcRenderer.invoke("env:setAskVariables", values),
   forRequest: (requestFilePath: string) =>
     ipcRenderer.invoke("env:forRequest", requestFilePath) as Promise<Record<string, string>>,
   /**
