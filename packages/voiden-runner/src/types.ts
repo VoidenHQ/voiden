@@ -13,7 +13,7 @@ export type {
 // ─── Report entries ───────────────────────────────────────────────────────────
 
 export type CliReportEntry =
-  | { type: 'assertion'; message: string; passed: boolean; actual?: any; expected?: any; operator?: string }
+  | { type: 'assertion'; message: string; passed: boolean; actual?: any; expected?: any; operator?: string; path?: string }
   | { type: 'log';       message: string; level?: 'info' | 'debug' | 'warn' | 'error' | 'log' }
   | { type: 'section';   title: string;   message?: string }
 
@@ -24,7 +24,30 @@ export type CliReportEntry =
 
 import type { RunResult as _RunResult } from '@voiden/executors'
 
+export interface ContractIssue {
+  message: string
+  /** Where it is, e.g. `response.body.id`. */
+  path?: string
+  expected?: any
+  actual?: any
+}
+
+/** How a request compares with an OpenAPI spec. */
+export interface ContractResult {
+  spec: string
+  /** `error`: the spec could not be loaded, so nothing was checked. */
+  status: 'passed' | 'failed' | 'not-in-spec' | 'error'
+  /** The spec's endpoint for the request, e.g. `GET /users/{id}`. */
+  endpoint?: string
+  /** Violations fail the request (`--fail-on-contract`). */
+  enforced: boolean
+  violations: ContractIssue[]
+  warnings: ContractIssue[]
+}
+
 export interface RunResult extends _RunResult {
+  /** Present when the request was checked against an OpenAPI spec */
+  contract?: ContractResult
   /** Structured entries emitted by plugins during the run */
   reportEntries?: CliReportEntry[]
   /** Sent request headers (key → value map) */

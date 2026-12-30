@@ -12,6 +12,7 @@ import { maskSecrets } from './report/maskSecrets.js'
 import { basename } from 'path'
 import type { RunResult, RunEntry, CliReportEntry } from './types.js'
 import type { IterationSummary } from './iterationRun.js'
+import { contractCounts, contractNotes, type ContractSummary } from './contract.js'
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes}B`
@@ -145,6 +146,15 @@ export function printRequestResult(
     renderReportEntries(result.reportEntries, verbose)
   }
 
+  // ── OpenAPI contract ──────────────────────────────────────────────────────
+  const notes = contractNotes(result.contract)
+  if (notes.length > 0) {
+    console.log(`       contract: ${chalk.gray(result.contract!.spec)}`)
+    for (const { level, message } of notes) {
+      console.log(`       ${level === 'violation' ? chalk.red('  ✗') : chalk.yellow('  ⚠')}  ${message}`)
+    }
+  }
+
   // ── Legacy assertion fields ───────────────────────────────────────────────
   if (!result.reportEntries && (result.assertionsPassed !== undefined || result.assertionsFailed !== undefined)) {
     const p = result.assertionsPassed ?? 0
@@ -194,6 +204,7 @@ export function printRunSummary(
   results: RunEntry[],
   totalMs: number,
   iterations?: IterationSummary,
+  contract?: ContractSummary,
 ): void {
   const passed = results.filter(r => r.result.success).length
   const failed = results.length - passed
@@ -212,6 +223,10 @@ export function printRunSummary(
       `           ${iterations.total} iteration${iterations.total !== 1 ? 's' : ''}  ·  ` +
       passedFailed(iterations.passed, iterations.failed)
     )
+  }
+  if (contract) {
+    console.log(`  ${chalk.bold('Contract')} ${contract.spec ? `${contract.spec}  ·  ` : ''}${contractCounts(contract).join('  ·  ')}`)
+    for (const endpoint of contract.coverage?.uncovered ?? []) console.log(chalk.gray(`           not tested: ${endpoint}`))
   }
   console.log(DIVIDER)
   console.log()

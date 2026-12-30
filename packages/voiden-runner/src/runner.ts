@@ -38,6 +38,7 @@ import { findRequestBlock as findRegisteredRequestBlock, getRequestContainerDef 
 import { extractRuntimeVarRows, captureRuntimeVars } from './runtimeVars.js'
 import type { CaptureRequest, CaptureResponse } from './runtimeVars.js'
 import type { RunResult } from './types.js'
+import { contractAssertions, toContractResult, type ContractSpec } from './contract.js'
 
 // ─── linkedBlock / linkedFile resolution ───────────────────────────────────
 //
@@ -235,7 +236,7 @@ function fillVarsForDisplay(text: string, env: Record<string, string>, runtimeVa
   })
 }
 
-function toRunResult(response: PipelineResponse, url: string, startMs: number): RunResult {
+function toRunResult(response: PipelineResponse, url: string, startMs: number, failOnContract = false): RunResult {
   const durationMs = response.elapsedTime ?? (Date.now() - startMs)
 
   let body: string | undefined
@@ -274,7 +275,12 @@ function toRunResult(response: PipelineResponse, url: string, startMs: number): 
   // voiden.assert), they decide: an expected 404 with passing assertions
   // passes, and a 200 with a failing assertion fails. Without assertions,
   // fall back to the status code. A transport error always fails.
-  const entries: any[] = Array.isArray(response.metadata?.reportEntries) ? response.metadata.reportEntries : []
+  const contract = toContractResult(response.metadata?.openAPIValidation, failOnContract)
+  // Only violations are added, never a passing check: that would turn a 500 into a success.
+  const entries: any[] = [
+    ...(Array.isArray(response.metadata?.reportEntries) ? response.metadata.reportEntries : []),
+    ...contractAssertions(contract),
+  ]
   const checks: Array<{ passed?: unknown }> = entries.filter(e => typeof e?.passed === 'boolean')
   const scriptCrashed = entries.some(e =>
     e?.type === 'log' && e?.level === 'error' && /^Script error:/.test(String(e?.message ?? '')))
@@ -300,9 +306,10 @@ function toRunResult(response: PipelineResponse, url: string, startMs: number): 
     responseHeaders,
   }
 
-  if (response.metadata?.reportEntries) {
-    result.reportEntries = response.metadata.reportEntries
+  if (response.metadata?.reportEntries || entries.length > 0) {
+    result.reportEntries = entries
   }
+  if (contract) result.contract = contract
 
   return result
 }
@@ -372,6 +379,10 @@ export interface RunOptions {
    * does; pass false to send and store none.
    */
   cookieJar?: FileJar | MemoryJar | false
+  /** Check every HTTP request against this spec (--contract), instead of the one it links to. */
+  contract?: ContractSpec
+  /** Contract violations fail the request (--fail-on-contract). */
+  failOnContract?: boolean
 }
 
 /** One in-memory jar per runtime-variables map, so cookies travel where variables do. */
@@ -508,6 +519,8 @@ export async function runVoidFile(
     ;(editor as any).__cliReplaceVariables = (text: string) => resolveCliVariables(text, env, runtimeVars, options.data)
     ;(editor as any).__cliCookies     = cookieJar     // → voiden.cookies in scripts
     ;(editor as any).__cliIteration   = scriptIteration(options.iteration, options.data) // → voiden.iteration in scripts
+    // Read by the openapi-import plugin.
+    ;(editor as any).__cliContract    = { ...options.contract, projectRoot: options.projectRoot }
     const requestJar = cookieJarTurnedOff(normalizedBlocks) ? undefined : cookieJar
     // Script sub-requests share the section's jar, so a login made with voiden.sendRequest()
     // reaches the request itself, and `cookie_jar: false` turns both off.
@@ -547,7 +560,7 @@ export async function runVoidFile(
       continue
     }
 
-    const runResult = toRunResult(response, response.url ?? '', startMs)
+    const runResult = toRunResult(response, response.url ?? '', startMs, options.failOnContract)
     if (secretNames) runResult.secretNames = secretNames
 
     // If the request failed before it was sent (empty URL / no requestMeta),

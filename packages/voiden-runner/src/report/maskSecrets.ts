@@ -128,7 +128,13 @@ export function maskSecrets<T extends RunEntry[]>(results: T): T {
       if (value && isSecret(key)) return maskHeader(key, value)
       return maskText(value)
     }
-    return value && typeof value === 'object' ? walk(value, byName, key) : value
+    if (!value || typeof value !== 'object') return value
+    const out = walk(value, byName, key) as any
+    // A contract violation names the field its value came from in `path`.
+    if (typeof out.path === 'string' && out.actual !== undefined && isSecret(/([^.[\]]+)(?:\[\d+\])*$/.exec(out.path)?.[1] ?? '')) {
+      return { ...out, actual: MASK }
+    }
+    return out
   }
 
   const masked = results.map(entry => ({ ...entry, result: byName(entry.result) }))

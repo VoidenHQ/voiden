@@ -1,6 +1,7 @@
 import { createTransport } from 'nodemailer'
 import type { RunResult, RunEntry, CliReportEntry } from '../types.js'
 import { fmtValue } from './format.js'
+import { contractCounts, contractNotes, type ContractSummary } from '../contract.js'
 import { maskSecrets } from './maskSecrets.js'
 
 export interface MailReportOptions {
@@ -14,6 +15,7 @@ export interface MailReportOptions {
   smtpPass?: string
   csvPath?: string
   jsonPath?: string
+  contract?: ContractSummary
 }
 
 // ─── HTML helpers ─────────────────────────────────────────────────────────────
@@ -64,6 +66,34 @@ function assertionRows(entries: CliReportEntry[]): string {
       </div>
       ${rows}
     </div>`
+}
+
+function contractRows(result: RunResult): string {
+  const notes = contractNotes(result.contract)
+  if (!notes.length) return ''
+  const rows = notes.map(({ level, message }) =>
+    `<div style="padding:3px 0;overflow-wrap:anywhere;word-break:break-word"><span style="color:${level === 'violation' ? '#ee8da0' : '#d7b56d'}">${level === 'violation' ? '&#x2717;' : '&#x26A0;'}</span>&nbsp;<span style="color:#e8eefc">${esc(message)}</span></div>`
+  ).join('')
+  return `
+    <div style="padding:8px 16px;border-top:1px solid #18233b;background:#0d1526;font-size:12px">
+      <div style="color:#d7b56d;font-weight:600;margin-bottom:4px">contract: ${esc(result.contract!.spec)}</div>
+      ${rows}
+    </div>`
+}
+
+function contractSection(contract: ContractSummary | undefined): string {
+  if (!contract) return ''
+  const { coverage } = contract
+  const uncovered = coverage?.uncovered.length
+    ? `<div style="color:#67728c;margin-top:10px">Not tested:</div>${coverage.uncovered.map(e => `<div style="padding:2px 0 2px 12px;font-family:monospace;overflow-wrap:anywhere">${esc(e)}</div>`).join('')}`
+    : ''
+  return `
+  <!-- Contract -->
+  <div style="background:#101a2d;border:1px solid #18233b;border-radius:10px;padding:16px 28px;margin-bottom:28px;font-size:13px">
+    <div style="font-weight:600;margin-bottom:6px">OpenAPI contract${contract.spec ? ` &middot; ${esc(contract.spec)}` : ''}</div>
+    <div style="color:#7f8aa3">${contractCounts(contract).map(esc).join(' &middot; ')}</div>
+    ${uncovered}
+  </div>`
 }
 
 function kvRows(obj: Record<string, string> | undefined): string {
@@ -169,7 +199,7 @@ function resultCard(file: string, result: RunResult, iteration?: number, label?:
         ${durStr ? `<div style="color:#67728c;font-size:11px;white-space:nowrap">${durStr}${sizeStr}</div>` : ''}
       </div>
     </div>
-    ${errorRow}${assertions}${details}
+    ${errorRow}${assertions}${contractRows(result)}${details}
   </div>`
 }
 
@@ -178,7 +208,7 @@ export function buildHtml(
   totalMs: number,
   attachments: { csv?: string; json?: string } = {},
   /** `standalone`: the HTML is a file on its own, not an email body, so the attachment footer is omitted. */
-  options: { standalone?: boolean } = {},
+  options: { standalone?: boolean; contract?: ContractSummary } = {},
 ): string {
   results = maskSecrets(results)
   const passed = results.filter(r => r.result.success).length
@@ -243,6 +273,8 @@ export function buildHtml(
     </div>
   </div>
 
+  ${contractSection(options.contract)}
+
   ${failed > 0 ? `
   <!-- Failed section -->
   <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">
@@ -303,7 +335,7 @@ export async function sendMailReport(
     from:        opts.from ?? opts.smtpUser ?? 'voiden-runner',
     to:          opts.to,
     subject,
-    html:        buildHtml(results, totalMs, { csv: opts.csvPath, json: opts.jsonPath }),
+    html:        buildHtml(results, totalMs, { csv: opts.csvPath, json: opts.jsonPath }, { contract: opts.contract }),
     attachments,
   })
 }
