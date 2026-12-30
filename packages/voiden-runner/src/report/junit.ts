@@ -3,6 +3,7 @@ import { dirname, isAbsolute, relative, sep } from 'path'
 import type { RunEntry, RunResult } from '../types.js'
 import { resolveReportPath } from './outputPath.js'
 import { fmtValue } from './format.js'
+import { contractNotes } from '../contract.js'
 import { maskSecrets } from './maskSecrets.js'
 
 // --- XML helpers ---
@@ -54,6 +55,8 @@ interface TestCase {
   classname: string
   durationMs: number
   outcome: Outcome
+  /** Contract notes that don't fail the test case. */
+  notes: string[]
 }
 
 function collectAssertions(result: RunResult): Assertion[] {
@@ -180,6 +183,7 @@ function toTestCase(
     classname: file,
     durationMs: result.durationMs,
     outcome: classify(result),
+    notes: contractNotes(result.contract).map(({ level, message }) => `Contract ${level}: ${message}`),
   }
 }
 
@@ -215,11 +219,12 @@ function makeNamesUnique(cases: TestCase[]): void {
 
 function renderTestCase(tc: TestCase): string {
   const attrs = `name="${escapeAttr(tc.name)}" classname="${escapeAttr(tc.classname)}" time="${seconds(tc.durationMs)}"`
-  const { outcome } = tc
-  if (outcome.kind === 'pass') return `    <testcase ${attrs}/>`
+  const { outcome, notes } = tc
+  if (outcome.kind === 'pass' && notes.length === 0) return `    <testcase ${attrs}/>`
   return [
     `    <testcase ${attrs}>`,
-    `      <${outcome.kind} message="${escapeAttr(outcome.message)}">${escapeText(outcome.text)}</${outcome.kind}>`,
+    ...(outcome.kind === 'pass' ? [] : [`      <${outcome.kind} message="${escapeAttr(outcome.message)}">${escapeText(outcome.text)}</${outcome.kind}>`]),
+    ...(notes.length ? [`      <system-out>${escapeText(notes.join('\n'))}</system-out>`] : []),
     `    </testcase>`,
   ].join('\n')
 }

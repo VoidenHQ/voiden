@@ -59,6 +59,7 @@ import { printRequestResult, printRunSummary, printIterationHeader } from './cli
 import type { IterationRow } from '@voiden/executors'
 import { loadIterationData, planRunSteps, summarizeIterations, type IterationSummary } from './iterationRun.js'
 import type { RunEntry } from './types.js'
+import { CONTRACT_PLUGIN, loadContractSpec, summarizeContract, type ContractSpec, type ContractSummary } from './contract.js'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Exit codes — a stable, documented contract CI pipelines can branch on.
@@ -126,6 +127,7 @@ function buildJsonReport(
   results: RunEntry[],
   extra: { totalDurationMs?: number; activePlugins?: string[]; iterations?: IterationSummary } = {},
   showSecrets = false,
+  contract?: ContractSummary,
 ) {
   const passed = results.filter(r => r.result.success).length
   return {
@@ -136,6 +138,8 @@ function buildJsonReport(
       failed: results.length - passed,
       ...extra,
     },
+    // Left out of the JSON when undefined (no request was checked against a spec).
+    contract,
     // `iteration` is left out of the JSON when undefined (no --data file).
     requests: (showSecrets ? results : maskSecrets(results)).map(({ file, iteration, result }) => ({ file, iteration, ...result })),
   }
@@ -147,8 +151,9 @@ function printRunSummaryJson(
   activePlugins: string[],
   iterations?: IterationSummary,
   showSecrets = false,
+  contract?: ContractSummary,
 ): void {
-  const output = buildJsonReport(results, { totalDurationMs: totalMs, activePlugins, iterations }, showSecrets)
+  const output = buildJsonReport(results, { totalDurationMs: totalMs, activePlugins, iterations }, showSecrets, contract)
   console.log(JSON.stringify(output, null, 2))
 }
 
@@ -386,7 +391,8 @@ program
     '    voiden-runner run auth.void users.void ./smoke/\n' +
     '    voiden-runner run ./ --env .env.staging --bail\n' +
     '    voiden-runner run ./ --profile staging --environment staging.eu\n' +
-    '    voiden-runner run ./ --data users.csv\n'
+    '    voiden-runner run ./ --data users.csv\n' +
+    '    voiden-runner run ./ --contract openapi.yaml --fail-on-contract\n'
   )
   .option('-e, --env <path>', 'Path to one plain .env file for variable substitution — for a file outside the project\'s profile convention (e.g. a CI-provided secrets path). Mutually exclusive with --profile.')
   .option('--profile [name]', 'Use a project env profile (.voiden/env-<profile>-{public,private}.yaml, or that profile\'s legacy .env* fallback) — the same profile system the MCP select_environment tool exposes to an agent, now reachable from the command line too. Bare --profile (no name) means "default". Mutually exclusive with --env.')
@@ -401,6 +407,8 @@ program
   .option('--bail', 'Stop immediately on first failure and exit 1 (CI fast-fail)')
   .option('--stop-on-failure', 'Alias for --bail: stop on first failure, exit 1 (shell set -e friendly)')
   .option('--fail-on-error', 'Exit with code 1 if any request fails (runs all files first)')
+  .option('--contract <spec>', 'Check every HTTP request and response against this OpenAPI 3 spec (a file or URL), and list its endpoints that no request tested. Without it, requests are checked against the spec they link to.')
+  .option('--fail-on-contract', 'Fail requests that break their OpenAPI contract, and exit 1 if any did (runs all files first)')
   .option('--verbose', 'Print plugin and script logs')
   .option('--mask <name>', 'Also hide the value of this header, query parameter or body field in all output (can be used multiple times). Authorization, Cookie, api_key, password and similar names are hidden already.', (val: string, memo: string[]) => {
     memo.push(val)
@@ -486,6 +494,16 @@ program
       }
     }
     const iterationCount = iterationRows?.length ?? 1
+
+    let contract: ContractSpec | undefined
+    if (opts.contract) {
+      try {
+        contract = await loadContractSpec(opts.contract)
+      } catch (err: any) {
+        console.error(chalk.red(`  ✗  ${err.message}`))
+        process.exit(EXIT_USAGE_ERROR)
+      }
+    }
     // Without --data, a file with a `data` block runs once per row of its own data file.
     const steps = await planRunSteps(resolvedFiles, iterationRows, process.cwd())
     const perFileIterations = !iterationRows && steps.some(step => step.iteration !== undefined)
@@ -549,6 +567,13 @@ program
     // Load plugins once for the entire session — not once per file.
     const activePlugins = await loadEnabledPlugins(opts.verbose ?? false)
 
+    // Without the plugin nothing would be checked, and the run would pass.
+    if ((opts.contract || opts.failOnContract) && !activePlugins.includes(CONTRACT_PLUGIN)) {
+      console.error(chalk.red(`  ✗  Contract checks need the "${CONTRACT_PLUGIN}" plugin, which is not installed or is disabled.`))
+      console.error(chalk.gray(`     Run: voiden-runner plugin install ${CONTRACT_PLUGIN}`))
+      process.exit(EXIT_USAGE_ERROR)
+    }
+
     // Session mode uses the project's saved cookies (.voiden/cookies.json, shared with the app).
     // With --no-session each file gets its own jar in memory.
     const cookieJar = !opts.cookies || (opts.session && !readCookieFile(process.cwd()).enabled)
@@ -586,6 +611,8 @@ program
             noProxy: opts.noProxy,
           },
           cookieJar,
+          contract,
+          failOnContract: opts.failOnContract,
         })
         stopSpinner()
         for (const { label, result } of results) {
@@ -644,9 +671,10 @@ program
     const iterationSummary = iterationRows || perFileIterations
       ? summarizeIterations(allResults, perFileIterations)
       : undefined
+    const contractSummary = summarizeContract(allResults, contract)
 
     if (opts.json) {
-      printRunSummaryJson(allResults, totalMs, activePlugins, iterationSummary, opts.showSecrets)
+      printRunSummaryJson(allResults, totalMs, activePlugins, iterationSummary, opts.showSecrets, contractSummary)
     } else {
       // Masked as one set, so a token from one request is also hidden where a later one repeats it.
       const printable = opts.showSecrets ? allResults : maskSecrets(allResults)
@@ -659,7 +687,7 @@ program
         }
         printRequestResult(result, file, i + 1, allResults.length, opts.showReq ?? false, opts.showRes ?? false, opts.verbose ?? false, opts.showSecrets)
       }
-      printRunSummary(allResults, totalMs, iterationSummary)
+      printRunSummary(allResults, totalMs, iterationSummary, contractSummary)
     }
 
     // ── CSV export ────────────────────────────────────────────────────────────
@@ -687,7 +715,7 @@ program
     // ── HTML export ───────────────────────────────────────────────────────────
     if (opts.html) {
       try {
-        const htmlPath = exportToHtml(allResults, totalMs, opts.html)
+        const htmlPath = exportToHtml(allResults, totalMs, opts.html, contractSummary)
         if (!opts.json) console.log(chalk.green(`  ✓  HTML report saved to ${htmlPath}`))
       } catch (err: any) {
         console.error(chalk.red(`  ✗  Failed to write HTML: ${err?.message ?? String(err)}`))
@@ -697,7 +725,7 @@ program
     // ── Output JSON to file (before mail so it can be attached) ──────────────
     let savedJsonPath: string | undefined
     if (opts.outputJson) {
-      const jsonData = buildJsonReport(allResults, { totalDurationMs: totalMs, activePlugins, iterations: iterationSummary }, opts.showSecrets)
+      const jsonData = buildJsonReport(allResults, { totalDurationMs: totalMs, activePlugins, iterations: iterationSummary }, opts.showSecrets, contractSummary)
       try {
         mkdirSync(dirname(opts.outputJson), { recursive: true })
         writeFileSync(opts.outputJson, JSON.stringify(jsonData, null, 2) + '\n', 'utf-8')
@@ -723,6 +751,7 @@ program
           smtpPass:    smtpPass,
           csvPath:     savedCsvPath,
           jsonPath:    savedJsonPath,
+          contract:    contractSummary,
         })
         console.log(chalk.green(`  ✓  Report sent to ${mailTo}`))
       } catch (err: any) {
@@ -730,10 +759,15 @@ program
       }
     }
 
-    const shouldFail = (opts.failOnError || stopOnFailure) && anyFailed
+    const nothingChecked = (opts.contract || opts.failOnContract) && !contractSummary?.checked
+    if (nothingChecked) console.error(chalk.yellow('  ⚠  No request was checked against an OpenAPI spec.'))
+    // A run that checked nothing has not shown that the contract holds.
+    const contractBroken = opts.failOnContract && (nothingChecked || contractSummary?.failed || contractSummary?.notChecked)
+    const shouldFail = ((opts.failOnError || stopOnFailure) && anyFailed) || contractBroken
     if (shouldFail && !opts.json) {
       const failedCount = allResults.filter(r => !r.result.success).length
-      console.log(chalk.red(`  ✗  Run failed — ${failedCount} request${failedCount !== 1 ? 's' : ''} failed. Exiting with code 1.`))
+      const reason = failedCount === 0 ? 'the contract was not checked' : `${failedCount} request${failedCount !== 1 ? 's' : ''} failed`
+      console.log(chalk.red(`  ✗  Run failed — ${reason}. Exiting with code 1.`))
       console.log(chalk.gray('     (use this exit code in your shell script to abort on failure)'))
       console.log()
     }

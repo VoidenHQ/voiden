@@ -100,6 +100,8 @@ voiden-runner run <paths...> [options]
 | `--bail` | Stop on first failure, exit 1 |
 | `--stop-on-failure` | Alias for `--bail` (shell `set -e` friendly) |
 | `--fail-on-error` | Run all files first, then exit 1 if any failed |
+| `--contract <spec>` | Check every HTTP request and response against an OpenAPI 3 spec (file or URL), and list the endpoints no request tested. See [OpenAPI contract checks](#openapi-contract-checks) |
+| `--fail-on-contract` | Fail requests that break their OpenAPI contract, then exit 1 if any did |
 | `--show-req` | Print sent request headers and body for each request |
 | `--show-res` | Print response headers and body for each request |
 | `--verbose` | Print script logs, plugin messages, and section dividers |
@@ -188,6 +190,23 @@ Community plugins must be installed before they can be enabled.
 | Flag | Description |
 |---|---|
 | `--all` | Disable all plugins (core and community). |
+
+### OpenAPI contract checks
+
+```bash
+voiden-runner run ./requests --contract openapi.yaml --fail-on-contract
+```
+
+Each HTTP request and its response are compared with the matching endpoint of the spec: status code, body, headers and parameters. Without `--contract`, a request is checked against the spec its own section links to, as in the app.
+
+- **Violations** are shown under the request and in the JSON, JUnit and HTML reports. They only fail the request and the build with `--fail-on-contract`.
+- **A request the spec doesn't have** (a login or a third-party call) is a warning.
+- **A request the API rejects with a 4xx** is not a violation when the spec allows that status, even if the request itself was wrong on purpose.
+- **Coverage**: `--contract` also lists the endpoints that no request got a response from. It never fails the build.
+- With `--fail-on-contract`, a run that checked nothing also exits 1. A `--contract` spec that can't be read exits 2.
+- A request that gets no response isn't checked. Add `--fail-on-error` to fail on those too.
+
+OpenAPI 3.0 and 3.1 are supported, in one file: a `$ref` to another file is reported and not checked.
 
 ### `export openapi`
 
@@ -892,7 +911,7 @@ the system environment.
 | Code | Condition |
 |---|---|
 | `0` | Run completed — unless `--fail-on-error` or `--bail`/`--stop-on-failure` is set |
-| `1` | Any request failed and `--fail-on-error`, `--bail`, or `--stop-on-failure` is set |
+| `1` | Any request failed and `--fail-on-error`, `--bail`, or `--stop-on-failure` is set, or a contract was broken or not checked and `--fail-on-contract` is set |
 | `1` | Usage error (bad flag, no files found, missing SMTP config, etc.) |
 
 When exiting with code `1` due to failures, a final message is printed:
