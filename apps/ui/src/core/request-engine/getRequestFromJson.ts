@@ -9,6 +9,7 @@
 import { JSONContent } from "@tiptap/core";
 import { PreRequestResult, Request, RequestParam, TestResult } from "@/core/types";
 import { v4 } from "uuid";
+import { selectEffectiveAuthBlock } from "@voiden/executors/inherited-config";
 
 import { executeScriptInContext as preRequestExecutor } from "@/core/request-engine/components/worker";
 
@@ -146,15 +147,9 @@ export const getTable = (
  * Exported so all protocol plugins can reuse it.
  */
 export const parseAuthNode = (editor: Doc) => {
-  // If the local auth is "inherit" or "none", fall through to the first inherited
-  // auth node (injected from a .voiden-inherited.void ancestor file).
-  const allAuthNodes = findNodes(editor, "auth");
-  const localAuth = allAuthNodes.find((n) => !n.attrs?.importedFrom);
-  const localAuthType = localAuth?.attrs?.authType;
-  const useInherited = !localAuthType || localAuthType === "inherit" || localAuthType === "none";
-  const authNode = useInherited
-    ? (allAuthNodes.find((n) => n.attrs?.importedFrom && n.attrs.authType !== "inherit" && n.attrs.authType !== "none") ?? localAuth)
-    : localAuth;
+  // Shared with the headless runner: a local auth block wins unless it is
+  // "inherit" or "none", in which case an imported one is used.
+  const authNode = selectEffectiveAuthBlock(editor.content ?? []);
 
   if (!authNode?.attrs) return undefined;
 

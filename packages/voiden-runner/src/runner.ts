@@ -26,6 +26,9 @@ import {
   groupBlocksIntoSections,
   resolveLinkedBlocks,
   resolveLinkedFiles,
+  injectInheritedBlocks,
+  prioritizeEffectiveAuth,
+  resolveInheritedChain,
 } from '@voiden/executors'
 import type { PipelineResponse, LinkedBlockResolver } from '@voiden/executors'
 import { MemoryJar, type FileJar } from '@voiden/executors'
@@ -434,8 +437,9 @@ export async function runVoidFile(
   // Use pre-loaded plugins if provided (multi-file session), otherwise load fresh.
   const activePlugins = options.activePlugins ?? await loadEnabledPlugins(verbose, skipPlugins)
 
+  const projectRoot = options.projectRoot ?? process.cwd()
   const content  = readFileSync(filePath, 'utf-8')
-  const resolver = createLinkedBlockResolver(options.projectRoot ?? process.cwd())
+  const resolver = createLinkedBlockResolver(projectRoot)
 
   // Resolve linkedFile first (it can carry its own request-separators, which
   // must be visible before section-splitting), then linkedBlock, then group
@@ -444,6 +448,10 @@ export async function runVoidFile(
   rawBlocks = await resolveLinkedFiles(rawBlocks, resolver)
   rawBlocks = await resolveLinkedBlocks(rawBlocks, resolver)
   const allSections = groupBlocksIntoSections(rawBlocks)
+
+  // Ancestor .voiden-inherited.void files, applied to each section with the
+  // same replacement rules the app uses (see @voiden/executors/inheritedConfig).
+  const inheritedChain = resolveInheritedChain(filePath, projectRoot)
   // A file with no request-separators has no real "sections" to disambiguate
   // between — it's just one request. Only apply the label filter when
   // there's more than one section to choose from; a single-section file
@@ -492,11 +500,26 @@ export async function runVoidFile(
   const results: SectionResult[] = []
 
   for (const section of sections) {
-    const { blocks } = section
     const startMs    = Date.now()
 
     // 1. Normalise blocks against registered schemas (headless equivalent of
     //    TipTap schema normalisation — fills missing attrs with declared defaults).
+    //    Inherited blocks are appended before normalising, matching the app.
+    const sectionDoc = await injectInheritedBlocks(
+      { content: section.blocks },
+      {
+        chain: inheritedChain,
+        readFile: (inheritedPath) => {
+          try {
+            return readFileSync(inheritedPath, 'utf-8')
+          } catch {
+            return null
+          }
+        },
+        parse: (markdown) => parseVoidFile(markdown),
+      },
+    )
+    const blocks = prioritizeEffectiveAuth(sectionDoc.content)
     const normalizedBlocks = normalizeBlocks(blocks)
 
     // 2. Headless editor shim so parser plugins and pipeline hooks can call

@@ -67,6 +67,7 @@ export default defineConfig((env) => {
       preserveSymlinks: false,
       alias: {
         "@": path.resolve(__dirname, "../ui/src"),
+        "@voiden/executors/inherited-config": path.resolve(__dirname, "../../packages/executors/src/inheritedConfig.ts"),
         "voiden-wrapper": path.resolve(__dirname, "../../packages/voiden-wrapper/dist"),
       },
     },
