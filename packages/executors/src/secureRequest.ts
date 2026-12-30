@@ -115,6 +115,11 @@ export interface SecureHttpResult {
   body: Buffer | null
   /** Why the request failed, when there is no real HTTP status to say so (MCP). */
   error?: string
+  /**
+   * Set when `ok`/`status` describe something other than a completed call. gRPC sets it to
+   * `connection check only`: the channel reached the server, no method was invoked.
+   */
+  connectionCheckOnly?: string
   protocol: string
   operationType?: string
   requestMeta: {
@@ -378,6 +383,7 @@ export async function executeSecureRequest(
       protocol: result.protocol,
       url,
       durationMs: result.durationMs,
+      ...(result.connectionCheckOnly ? { connectionCheckOnly: result.connectionCheckOnly } : {}),
       ...(grpc['service'] ? { service: grpc['service'] } : {}),
       ...(grpc['method'] ? { method: grpc['method'] } : {}),
       ...(result.error ? { error: result.error } : {}),
@@ -388,11 +394,16 @@ export async function executeSecureRequest(
       kind: 'http',
       ok: result.connected ?? false,
       status: result.connected ? 200 : 0,
-      statusText: result.connected ? 'Connected' : (result.error ?? 'Connection Failed'),
+      // The status describes the channel, not the method: say so, since a bare
+      // "Connected" reads as a passing call in a CI report (#727).
+      statusText: result.connected
+        ? `Connected (${result.connectionCheckOnly ?? 'connection check only'})`
+        : (result.error ?? 'Connection Failed'),
       headers: [['content-type', 'application/json']] as [string, string][],
       body: reportBuf,
       protocol: grpcProtocol,
       requestMeta: { method: 'GRPC', url, headers: metaHeaders, httpVersion: 'gRPC' },
+      connectionCheckOnly: result.connectionCheckOnly,
     }
   }
 
