@@ -300,6 +300,10 @@ function toRunResult(response: PipelineResponse, url: string, startMs: number): 
     responseHeaders,
   }
 
+  if (response.connectionCheckOnly) {
+    result.connectionCheckOnly = response.connectionCheckOnly
+  }
+
   if (response.metadata?.reportEntries) {
     result.reportEntries = response.metadata.reportEntries
   }

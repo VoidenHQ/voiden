@@ -130,6 +130,12 @@ export function printRequestResult(
 
   console.log(`${icon}  ${proto} ${method}${url}${statusPart}  ${time}${sizePart}`)
 
+  // A connection check is not a call. Say so next to the tick, so a green line in a
+  // CI log is not read as "the gRPC method ran and answered" (#727).
+  if (result.connectionCheckOnly) {
+    console.log(chalk.yellow(`       note: ${result.connectionCheckOnly} — the method was not called`))
+  }
+
   // ── Always show request details on failure (helps debug "fetch failed") ────
   if (!result.success) {
     if (result.error) console.log(chalk.red(`       ${result.error}`))
