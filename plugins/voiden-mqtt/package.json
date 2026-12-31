@@ -1,0 +1,37 @@
+{
+  "name": "@voiden/plugin-voiden-mqtt",
+  "version": "0.1.0",
+  "type": "module",
+  "private": false,
+  "description": "MQTT blocks for .void files: connect over TCP, TLS or WebSocket, publish and subscribe with QoS and retain, and watch messages in a live log",
+  "main": "./src/plugin.ts",
+  "license": "Apache-2.0",
+  "scripts": {
+    "build": "node build.mjs && node build-main.mjs",
+    "build:main": "node build-main.mjs",
+    "package": "node zip.mjs",
+    "release": "node build.mjs && node build-main.mjs && node generate-manifest.mjs",
+    "test": "node --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@voiden/sdk": ">=1.0.10",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
+  },
+  "dependencies": {
+    "mqtt": "^5.18.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^18.2.0",
+    "@types/react-dom": "^18.2.0",
+    "@voiden/sdk": "1.1.1",
+    "aedes": "^0.51.3",
+    "esbuild": "^0.20.0",
+    "lucide-react": "^0.474.0",
+    "typescript": "^5.5.3",
+    "vite": "^5.0.0",
+    "ws": "^8.18.0"
+  }
+}
