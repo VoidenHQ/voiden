@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+package shop.v1;
+
+import "shared/money.proto";
+import "google/protobuf/timestamp.proto";
+
+service Shop {
+  rpc GetItem (GetItemRequest) returns (Item);
+  rpc ListItems (GetItemRequest) returns (stream Item);
+  rpc SumItems (stream GetItemRequest) returns (Item);
+  rpc Chat (stream GetItemRequest) returns (stream Item);
+  rpc Echo (Everything) returns (Everything);
+}
+
+message GetItemRequest {
+  string id = 1;
+  int32 count = 2;
+}
+
+message Item {
+  string id = 1;
+  string name = 2;
+  shared.Money price = 3;
+}
+
+enum Color {
+  UNKNOWN = 0;
+  RED = 1;
+}
+
+message Everything {
+  int64 big = 1;
+  bytes raw = 2;
+  Color color = 3;
+  repeated string tags = 4;
+  map<string, int32> stock = 5;
+  oneof owner {
+    string person = 6;
+    string company = 7;
+  }
+  google.protobuf.Timestamp at = 8;
+  double ratio = 9;
+  bool on = 10;
+  string snake_name = 11;
+}

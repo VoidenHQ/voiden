@@ -194,4 +194,6 @@ export interface PipelineResponse {
    * no method was invoked.
    */
   connectionCheckOnly?: string
+  /** How a gRPC call ended. `statusCode` is then its code, where 0 is success. */
+  grpcStatus?: { code: number; name: string; message: string }
 }
