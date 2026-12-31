@@ -17,6 +17,7 @@ import { injectInheritedBlocks } from "./utils/injectInheritedBlocks";
 import { findDataBlockAttrs, loadPreviewDataRow, resolveDataVariables, type DataRowContext } from "./dataRows";
 import { collectAskVariableNames } from "./askAtSend";
 import { AskAtSendCancelledError, requestAskAtSendValues } from "./askAtSendStore";
+import { applyTempOverrides, type TempOverride } from "./tempValues";
 
 interface RequestOrchestrator {
   /** Registered request build handlers from plugins */
@@ -91,6 +92,11 @@ export interface RequestExecuteOptions {
    * one. Run All passes each row in turn.
    */
   dataRow?: DataRowContext | null;
+  /**
+   * Temporary values edited in the UI for one send, applied on top of the
+   * built request without changing the document or file.
+   */
+  tempOverrides?: TempOverride[];
 }
 
 /** Applies `substitute` to every string field of a built request that can hold a `{{...}}` placeholder. */
@@ -322,6 +328,10 @@ class RequestOrchestratorImpl implements RequestOrchestrator {
         throw error;
       }
     }
+
+    // Temporary per-send values override the document's rows/body for this
+    // send only, before env/data/process substitution resolves the result.
+    applyTempOverrides(request, options?.tempOverrides);
 
     // Apply __envOverride substitutions to the built request before sending.
     // Scenario env vars ({{VAR}}) are resolved here so they work even when no

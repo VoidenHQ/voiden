@@ -20,6 +20,7 @@ import { expandLinkedBlocksInDoc, expandLinkedFilesInDoc } from "@/core/editors/
 import { dataRowContext, findDataBlockAttrs, loadDocumentDataRows, type DataRowContext } from "../dataRows";
 import { useDataRunStore } from "../stores/dataRunStore";
 import { UnresolvedVariablesError } from "../utils/collectUnresolvedVariables";
+import { getTempOverrides } from "../tempValues";
 import { getSectionLabelAndColorByIndex } from "@/core/editors/voiden/extensions/sectionIndicator";
 import {
   getExecutableSectionIndices,
@@ -128,12 +129,15 @@ export const useSendRestRequest = (_editor: Editor) => {
 
         const filePath = activeDocument?.source ?? undefined;
         const variablesFrom = activeDocument?.variablesFrom;
+        const tempOverrides = activeDocument?.id && sectionIndex !== undefined
+          ? getTempOverrides(activeDocument.id, sectionIdAt(editor.state.doc, sectionIndex))
+          : [];
         const response = await requestOrchestrator.executeRequest(
           editor,
           activeEnv,
           abortControllerRef.current.signal,
           sectionIndex !== undefined
-            ? { sectionIndex, filePath, variablesFrom }
+            ? { sectionIndex, filePath, variablesFrom, tempOverrides }
             : { sectionPos: cursorPos, filePath, variablesFrom },
           onRequestBuilt
         );
@@ -308,7 +312,15 @@ export const useSendRestRequest = (_editor: Editor) => {
             editor,
             activeEnv,
             signal,
-            { sectionIndex: sectionIdx, filePath: activeDocument?.source ?? undefined, variablesFrom: activeDocument?.variablesFrom, dataRow },
+            {
+              sectionIndex: sectionIdx,
+              filePath: activeDocument?.source ?? undefined,
+              variablesFrom: activeDocument?.variablesFrom,
+              dataRow,
+              tempOverrides: tabId
+                ? getTempOverrides(tabId, sectionIdAt(editor.state.doc, sectionIdx))
+                : undefined,
+            },
             onRequestBuilt
           );
           if (signal.aborted) break rows;
@@ -404,7 +416,14 @@ export const useSendRestRequest = (_editor: Editor) => {
           editor,
           activeEnv,
           abortControllerRef.current.signal,
-          { sectionIndex, filePath: activeDocument?.source ?? undefined, variablesFrom: activeDocument?.variablesFrom },
+          {
+            sectionIndex,
+            filePath: activeDocument?.source ?? undefined,
+            variablesFrom: activeDocument?.variablesFrom,
+            tempOverrides: activeDocument?.id
+              ? getTempOverrides(activeDocument.id, sectionIdAt(editor.state.doc, sectionIndex))
+              : undefined,
+          },
           onRequestBuilt
         );
         queryClient.invalidateQueries({ queryKey: ["void-variable-keys"] });
