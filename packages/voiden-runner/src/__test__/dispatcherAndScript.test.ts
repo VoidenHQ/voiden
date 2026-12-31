@@ -98,6 +98,12 @@ describe('CLI proxy and TLS precedence helpers', () => {
 })
 
 describe('replaceCliVariables', () => {
+  it('resolves {{?name}} from the environment and leaves it unresolved when missing', () => {
+    expect(replaceCliVariables('code={{?otp}}&x={{?missing}}', { otp: '123456' }, {})).toBe(
+      'code=123456&x={{?missing}}',
+    )
+  })
+
   it('substitutes both {{ENV}} and {{process.VAR}} including nested and dotted keys', () => {
     const text = 'https://{{HOST}}/users/{{process.user.id}}?k={{process.api.key}}&f={{$faker.uuid}}'
     const env = { HOST: 'api.local' }

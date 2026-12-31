@@ -14,6 +14,7 @@
  * cannot apply headlessly fail the request before it is sent.
  */
 
+import { selectEffectiveAuthBlock } from '@voiden/executors'
 import { createCliDispatcher, ensureUndiciAgent, type CliNetworkOptions } from './dispatcher.js'
 
 function replaceEnvVarsFallback(text: string, env: Record<string, string>): string {
@@ -134,22 +135,6 @@ function extractAuthRows(block: any): Array<{ key: string; value: string; enable
   }
 
   return rows
-}
-
-/**
- * The auth block that applies to a section: local block wins unless it is
- * `inherit`/`none`, in which case an imported one is used (same rule as the
- * app's parseAuthNode).
- */
-export function findEffectiveAuthBlock(blocks: any[]): any | undefined {
-  const auths = blocks.filter((b) => b?.type === 'auth')
-  if (auths.length === 0) return undefined
-  const local = auths.find((a) => !a.attrs?.importedFrom)
-  const localType = local?.attrs?.authType
-  const useInherited = !localType || localType === 'inherit' || localType === 'none'
-  return useInherited
-    ? (auths.find((a) => a.attrs?.importedFrom && a.attrs.authType !== 'inherit' && a.attrs.authType !== 'none') ?? local)
-    : local
 }
 
 function parseOAuth2Attrs(raw: unknown): Record<string, any> {
@@ -461,7 +446,7 @@ export async function handleHeadlessAuth(
   requestState: any,
 ): Promise<void> {
   const blocks: any[] = editor?.getJSON?.()?.content ?? []
-  const authBlock = findEffectiveAuthBlock(blocks)
+  const authBlock = selectEffectiveAuthBlock(blocks as any[])
   const authType = authBlock?.attrs?.authType
   if (!authBlock || !authType || authType === 'inherit' || authType === 'none') return
 

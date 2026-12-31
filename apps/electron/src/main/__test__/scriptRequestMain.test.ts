@@ -44,7 +44,7 @@ vi.mock('../state', () => ({
   })),
 }));
 
-import { replaceVariablesSecure, substituteVariablesInText } from '../env';
+import { clearSessionAskVariables, replaceVariablesSecure, setSessionAskVariables, substituteVariablesInText } from '../env';
 import { getDispatcher } from '../ipc/dispatcher';
 import { sendScriptRequestFromMain } from '../ipc/request';
 import { clearVariableProviders, registerVariableProvider } from '../variableProviders';
@@ -90,6 +90,7 @@ beforeEach(() => {
     proxy: { enabled: false, proxies: [] },
   };
   clearVariableProviders();
+  clearSessionAskVariables();
 });
 
 afterEach(async () => {
@@ -106,6 +107,22 @@ afterEach(async () => {
   await Promise.all(
     tempDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })),
   );
+});
+
+describe('ask-at-send variables', () => {
+  it('substitutes {{?name}} from the session map and leaves missing names as written', () => {
+    setSessionAskVariables({ otp: '123456' });
+    expect(
+      substituteVariablesInText('code={{?otp}} missing={{?other}}', { askVars: { otp: '123456' } }),
+    ).toBe('code=123456 missing={{?other}}');
+  });
+
+  it('replaceVariablesSecure reads session ask-at-send values without touching the project', async () => {
+    const project = await createTempProject();
+    activeProjectPath = project;
+    setSessionAskVariables({ otp: '654321' });
+    expect(await replaceVariablesSecure('code={{?otp}}', project)).toBe('code=654321');
+  });
 });
 
 describe('Electron substitution of saved runtime variables', () => {

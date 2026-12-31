@@ -34,4 +34,10 @@ export interface RunResult {
   body?: string
   error?: string
   connected?: boolean
+  /**
+   * Set when the result does not describe a completed call: gRPC runs only check the
+   * channel, so `success` there means "the server answered", not "the method ran".
+   * Carries the words shown to the user, `connection check only`.
+   */
+  connectionCheckOnly?: string
 }

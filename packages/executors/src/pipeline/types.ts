@@ -188,4 +188,10 @@ export interface PipelineResponse {
   requestHeaders?: Array<{ key: string; value: string }>
   /** Serialised request body that was sent */
   requestBody?: string
+  /**
+   * Set when `statusCode`/`statusMessage` describe something other than a completed
+   * call. gRPC sets it to `connection check only`: the channel reached the server,
+   * no method was invoked.
+   */
+  connectionCheckOnly?: string
 }

@@ -391,13 +391,15 @@ export async function dropFiles(
   targetPath: string,
   fileName: string,
   fileData: Uint8Array,
-) {
+  overwrite = false,
+): Promise<{ success: boolean; name?: string; path?: string; exists?: boolean; error?: string }> {
   try {
     const fullPath = path.join(targetPath, fileName);
-    await fs.promises.writeFile(fullPath, Buffer.from(fileData));
-    return { name: fileName, path: fullPath };
+    // "wx" fails if the file exists, so a drop never replaces a file unless asked to.
+    await fs.promises.writeFile(fullPath, Buffer.from(fileData), { flag: overwrite ? "w" : "wx" });
+    return { success: true, name: fileName, path: fullPath };
   } catch (error) {
-    return { success: false, error: error.message };
+    return { success: false, exists: error.code === "EEXIST", error: error.message };
   }
 }
 

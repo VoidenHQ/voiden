@@ -15,6 +15,7 @@
 
 import { parseVoidFile, groupBlocksIntoSections, type Block } from './voidParser.js'
 import { resolveLinkedBlocks, resolveLinkedFiles, type LinkedBlockResolver } from './linkedBlocks.js'
+import { selectEffectiveAuthBlock } from './inheritedConfig.js'
 
 export interface OpenApiExportFile {
   /** Path relative to the exported folder, used for tags, operationIds and warnings. */
@@ -248,13 +249,7 @@ function requestBody(blocks: Block[], headers: TableRow[]): Record<string, any> 
  * (digest, NTLM, AWS signature, ...) are left out.
  */
 function securityScheme(blocks: Block[]): SecurityScheme | undefined {
-  const auths = findAll(blocks, 'auth')
-  const local = auths.find((a) => !a.attrs?.importedFrom)
-  const localType = local?.attrs?.authType
-  const inherit = !localType || localType === 'inherit' || localType === 'none'
-  const node = inherit
-    ? (auths.find((a) => a.attrs?.importedFrom && a.attrs.authType !== 'inherit' && a.attrs.authType !== 'none') ?? local)
-    : local
+  const node = selectEffectiveAuthBlock(blocks)
   const type = node?.attrs?.authType
   if (!node || !type || type === 'inherit' || type === 'none') return undefined
 

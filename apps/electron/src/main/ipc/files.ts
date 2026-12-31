@@ -28,6 +28,7 @@ import { getActiveStates, saveActiveStates } from "../tabs";
 import { getCachedGitStatus } from "../git";
 import { getActiveProject, findTabById, getAppState } from "../state";
 import { scoreFiles, type MatchedFragment } from "@voiden/fuzzy-search";
+import { INHERITED_CONFIG_FILENAME, resolveInheritedChain } from "@voiden/executors";
 import { saveState, deleteAutosaveFile } from "../persistState";
 import { setWriting } from "../fileWatcher";
 import { FileTreeItem } from "../../types";
@@ -680,8 +681,9 @@ export function registerFileIpcHandlers() {
       targetPath: string,
       fileName: string,
       fileData: Uint8Array,
+      overwrite?: boolean,
     ) => {
-      const result = await dropFiles(targetPath, fileName, fileData);
+      const result = await dropFiles(targetPath, fileName, fileData, overwrite);
       treeResultCache.clear();
       return result;
     },
@@ -902,44 +904,14 @@ export function registerFileIpcHandlers() {
   ipcMain.handle(
     "files:resolveInheritedChain",
     async (_event, filePath: string, workspaceRoot: string): Promise<string[]> => {
-      const INHERITED_FILENAME = ".voiden-inherited.void";
-      const chain: string[] = [];
-
-      let dir = path.dirname(filePath);
-      const normalizedRoot = path.resolve(workspaceRoot);
-
-      // Collect directories from the file's parent up to (and including) workspace root.
-      const dirs: string[] = [];
-      while (true) {
-        dirs.push(dir);
-        if (path.resolve(dir) === normalizedRoot) break;
-        const parent = path.dirname(dir);
-        if (parent === dir) break; // filesystem root — stop
-        dir = parent;
-      }
-
-      // Reverse so workspace-root comes first (lowest precedence).
-      dirs.reverse();
-
-      for (const d of dirs) {
-        const candidate = path.join(d, INHERITED_FILENAME);
-        try {
-          await fs.promises.access(candidate);
-          chain.push(candidate);
-        } catch {
-          // file doesn't exist in this dir — skip
-        }
-      }
-
-      return chain;
+      return resolveInheritedChain(filePath, workspaceRoot);
     },
   );
 
   ipcMain.handle(
     "files:createInheritedConfig",
     async (_event, folderPath: string): Promise<{ path: string; created: boolean }> => {
-      const INHERITED_FILENAME = ".voiden-inherited.void";
-      const fullPath = path.join(folderPath, INHERITED_FILENAME);
+      const fullPath = path.join(folderPath, INHERITED_CONFIG_FILENAME);
       let created = false;
       try {
         await fs.promises.access(fullPath);

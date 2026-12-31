@@ -1,0 +1,60 @@
+# Runs the test suite on every pull request, so a change that breaks a test shows up before it is
+# merged instead of after.
+#
+# Not covered here:
+# - The UI's existing type errors: only new ones fail (see scripts/check-ui-types.mjs).
+# - Runner tests that need the bundled plugin runners: they are skipped unless the plugin repos are
+#   cloned and built. release-runner.yml does that, and runs them before publishing.
+
+name: Tests
+
+on:
+  pull_request:
+    branches: [main, beta]
+  push:
+    branches: [main, beta]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests and type checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HUSKY: '0'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Enable Corepack (Yarn)
+        run: corepack enable
+
+      - name: Install dependencies
+        run: yarn install --immutable
+
+      # In dependency order: each package is type checked against the previous one's build, and the
+      # tests import @voiden/executors from its build too.
+      - name: Type check and build packages
+        run: |
+          yarn tsc -p packages/executors
+          yarn tsc -p packages/voiden-runner
+          yarn tsc -p packages/voiden-mcp
+
+      - name: Type check the UI (new errors only)
+        run: yarn typecheck:ui
+
+      - name: Run tests
+        run: yarn test

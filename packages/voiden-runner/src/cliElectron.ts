@@ -103,6 +103,11 @@ export function replaceCliVariables(
     const key = rawKey.trim()
     if (key.startsWith('$faker.')) return match
 
+    if (key.startsWith('?')) {
+      const askKey = key.slice(1).trim()
+      return askKey && Object.prototype.hasOwnProperty.call(env, askKey) ? env[askKey] : match
+    }
+
     if (key.startsWith('process.')) {
       const value = resolveProcessVarValue(runtimeVars, key.slice('process.'.length))
       if (value !== undefined && value !== null) {
@@ -117,7 +122,7 @@ export function replaceCliVariables(
 
 /**
  * Every variable source a request's own fields are resolved from. Plugins get it too, for values
- * they encode before the executor sees them (Basic auth, OAuth2 token requests).
+ * they encode before the executor sees them (Basic auth).
  */
 export function resolveCliVariables(
   text: string,
@@ -236,6 +241,9 @@ async function sendSecure(
       protocol:      result.protocol,
       operationType: result.operationType,
       requestMeta:   result.requestMeta,
+      // Carried to the printed result: gRPC only checks the channel, and a run that
+      // says nothing else is read as a passing call (#727).
+      ...(result.connectionCheckOnly ? { connectionCheckOnly: result.connectionCheckOnly } : {}),
     }
 
   } catch (error: any) {

@@ -128,7 +128,9 @@ function getValueByPath(obj: any, path: string): any {
         }
         // Check if current is an array of key-value pairs
         if (Array.isArray(current) && current.length > 0) {
-            if ('key' in current[0] && 'value' in current[0] && key.toLowerCase() === 'set-cookie') {
+            const first = current[0];
+            const isKeyValueArray = first !== null && typeof first === 'object' && 'key' in first && 'value' in first;
+            if (isKeyValueArray && key.toLowerCase() === 'set-cookie') {
                 const cookies = parseCookies(current);
 
                 if (i === keys.length - 1) {
@@ -140,7 +142,7 @@ function getValueByPath(obj: any, path: string): any {
             }
 
             let value = ""
-            if( 'key' in current[0] && 'value' in current[0]){
+            if (isKeyValueArray) {
                 value = findInKeyValueInKeyValue(current, key);
             }else{
                 value = findInKeyValueArray(current, key);

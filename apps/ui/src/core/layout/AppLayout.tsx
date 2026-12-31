@@ -9,6 +9,7 @@ import { TopNavBar } from "./components/TopNavBar";
 import { StatusBar } from "./components/StatusBar";
 import AboutModal from "@/core/screens/AboutModal";
 import { UnsavedChangesDialog } from "./components/UnsavedChangesDialog";
+import { AskAtSendDialog } from "@/core/request-engine/components/AskAtSendDialog";
 import { useGetAppState } from "@/core/state/hooks";
 import { saveTabById, useProjectLock } from "@/core/file-system/hooks";
 import { getQueryClient } from "@/main";
@@ -573,6 +574,9 @@ export const AppLayout = () => {
 
       {/* In-app Unsaved Changes / Project Locked confirmation, shown when closing a dirty tab */}
       <UnsavedChangesDialog />
+
+      {/* Ask-at-send values for {{?name}} placeholders */}
+      <AskAtSendDialog />
     </div>
   );
 };

@@ -37,18 +37,25 @@ name: Release voiden-mcp
 on:
   workflow_dispatch:
 
+# Two jobs, so that the one able to publish never runs third-party install scripts: `build` installs
+# and builds everything read-only, `publish` only uploads the tarballs it is handed.
 permissions:
-  contents: write
-  id-token: write
+  contents: read
 
 jobs:
-  release:
-    name: Build, Publish & Release
+  build:
+    name: Build
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      tarball: ${{ steps.pack.outputs.mcp }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Read server version
         id: version
@@ -57,11 +64,10 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=mcp-v$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Setup Node (with npm registry auth)
+      - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          registry-url: 'https://registry.npmjs.org'
 
       - name: Enable Corepack (Yarn)
         run: corepack enable
@@ -84,10 +90,6 @@ jobs:
         working-directory: packages/voiden-mcp
         run: npm run build
 
-      # ── Publish to npm (Trusted Publishing / OIDC — no token needed) ─────────────
-      - name: Upgrade npm (OIDC support needs npm >=11.5.1)
-        run: npm install -g npm@11
-
       # Fail fast rather than publish a bare "*" dependency: @voiden/runner
       # has its own dedicated release workflow (release-runner.yml), so this
       # workflow doesn't publish it — just refuses to proceed if the version
@@ -106,41 +108,73 @@ jobs:
       # of relying on npm's workspace:* → "*" rewrite at publish time.
       - name: Pin @voiden/runner dependency to published version
         working-directory: packages/voiden-mcp
+        env:
+          RUNNER_VERSION: ${{ steps.runner.outputs.version }}
         run: |
           node -e "
             const fs = require('fs');
             const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-            pkg.dependencies['@voiden/runner'] = '${{ steps.runner.outputs.version }}';
+            pkg.dependencies['@voiden/runner'] = process.env.RUNNER_VERSION;
             fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
           "
 
-      - name: Publish to npm
-        working-directory: packages/voiden-mcp
+      - name: Pack tarball
+        id: pack
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
+          mkdir tarballs
+          echo "mcp=$(cd packages/voiden-mcp && npm pack --silent --pack-destination ../../tarballs)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload tarball
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-tarballs
+          path: tarballs/*.tgz
+          if-no-files-found: error
+
+  publish:
+    name: Publish & Release
+    needs: build
+    runs-on: ubuntu-latest
+    # contents: the tag and GitHub Release. id-token: npm Trusted Publishing.
+    permissions:
+      contents: write
+      id-token: write
+
+    steps:
+      - name: Download tarball
+        uses: actions/download-artifact@v4
+        with:
+          name: npm-tarballs
+          path: tarballs
+
+      - name: Setup Node (with npm registry auth)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Upgrade npm (OIDC support needs npm >=11.5.1)
+        run: npm install -g npm@11
+
+      - name: Publish to npm
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          TARBALL: ./tarballs/${{ needs.build.outputs.tarball }}
+        run: |
           if [[ "$VERSION" == *beta* || "$VERSION" == *alpha* || "$VERSION" == *rc* ]]; then
-            npm publish --access public --provenance --tag beta
+            npm publish "$TARBALL" --access public --provenance --tag beta
           else
-            npm publish --access public --provenance
+            npm publish "$TARBALL" --access public --provenance
           fi
 
       # ── Attach tarball to GitHub Release ─────────────────────────────────────
-      - name: Pack tarball
-        working-directory: packages/voiden-mcp
-        run: npm pack
-
-      - name: Get tarball name
-        id: tarball
-        working-directory: packages/voiden-mcp
-        run: echo "name=$(ls *.tgz)" >> "$GITHUB_OUTPUT"
-
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.version.outputs.tag }}
-          name: voiden-mcp ${{ steps.version.outputs.tag }}
+          tag_name: ${{ needs.build.outputs.tag }}
+          name: voiden-mcp ${{ needs.build.outputs.tag }}
           generate_release_notes: true
-          prerelease: ${{ contains(steps.version.outputs.version, '-') }}
+          prerelease: ${{ contains(needs.build.outputs.version, '-') }}
           body: |
             ### Install
 
@@ -160,6 +194,6 @@ jobs:
 
             Or install this release's tarball directly:
             ```bash
-            npm install -g https://github.com/${{ github.repository }}/releases/download/${{ steps.version.outputs.tag }}/${{ steps.tarball.outputs.name }}
+            npm install -g https://github.com/${{ github.repository }}/releases/download/${{ needs.build.outputs.tag }}/${{ needs.build.outputs.tarball }}
             ```
-          files: packages/voiden-mcp/${{ steps.tarball.outputs.name }}
+          files: tarballs/${{ needs.build.outputs.tarball }}

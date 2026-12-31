@@ -1,7 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+
+// '../files' pulls in modules that ask Electron for its paths while they load.
+vi.mock('electron', () => ({
+  app: { getPath: () => os.tmpdir(), getVersion: () => '0.0.0', isPackaged: false, on: vi.fn() },
+  ipcMain: { handle: vi.fn(), on: vi.fn() },
+  BrowserWindow: { getAllWindows: () => [], fromWebContents: vi.fn() },
+  dialog: {},
+  shell: {},
+}));
+
 import { trailingIncompleteUtf8Length } from '../files';
 
 describe('trailingIncompleteUtf8Length', () => {
