@@ -78,3 +78,12 @@ describe('unresolved data columns', () => {
     expect(message).not.toContain('`data.emial`. Add them to your active environment')
   })
 })
+
+describe('unresolved ask-at-send variables', () => {
+  it('get their own message naming the variable and the runner flag', () => {
+    const message = formatUnresolvedVariablesError(['?otp'])
+    expect(message).toContain('unresolved ask-at-send variable(s): `otp`')
+    expect(message).toContain('--env-var otp=<value>')
+    expect(message).not.toContain('`?otp`. Add them to your active environment')
+  })
+})

@@ -64,6 +64,19 @@ export { parseVoidFile, parseVoidFileSections, groupBlocksIntoSections } from '.
 export type { LinkedBlockResolver } from './linkedBlocks.js'
 export { resolveLinkedBlocks, resolveLinkedFiles, getBlocksForSection } from './linkedBlocks.js'
 
+// Shared `.voiden-inherited.void` rules — used by the app's request engine and
+// the headless runner so both inherit the same blocks the same way.
+export type { InheritableBlock, InjectInheritedBlocksOptions } from './inheritedConfig.js'
+export {
+  INHERITED_CONFIG_FILENAME,
+  NON_INHERITABLE_BLOCK_TYPES,
+  markInheritedBlock,
+  selectEffectiveAuthBlock,
+  injectInheritedBlocks,
+  prioritizeEffectiveAuth,
+} from './inheritedConfig.js'
+export { inheritedChainDirs, resolveInheritedChain } from './inheritedChain.js'
+
 // AI-agent integration (MCP server registration + skill install) — shared by
 // @voiden/runner's `mcp` CLI command and the Voiden app's Settings toggle.
 export type { ServerCommand, McpTargets, McpStatus } from './mcpInstall.js'

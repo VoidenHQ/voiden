@@ -2,6 +2,9 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { NodeApi, TreeApi } from "react-arborist";
 import { ExtendedFileTree } from "./types";
 import { getParentPath } from "./treeData";
+import { toast } from "@/core/components/ui/sonner";
+import { dropExternalFile } from "@/core/file-system/utils/dropExternalFile";
+import { invalidateAllPanelTabContent } from "@/core/file-system/utils/invalidateAllPanelTabContent";
 
 type CreateResult = { name: string; path: string };
 
@@ -147,15 +150,13 @@ export function useTreeNodeMutations({
 
   const dropFilesMutation = useMutation({
     mutationFn: async ({ files, targetPath }: { files: File[]; targetPath: string }) => {
-      const results = [];
       for (const file of files) {
-        const arrayBuffer = await file.arrayBuffer();
-        const uint8Array = new Uint8Array(arrayBuffer);
-        const result = await window.electron?.files.drop(targetPath, file.name, uint8Array);
-        if (!result) throw new Error(`Failed to upload ${file.name}`);
-        results.push(result);
+        await dropExternalFile(targetPath, file, async () => {
+          await refreshDir(targetPath);
+          invalidateAllPanelTabContent(queryClient);
+          queryClient.invalidateQueries({ queryKey: ["env"] });
+        });
       }
-      return results;
     },
     onSuccess: (_, { targetPath }) => {
       refreshDir(targetPath);
@@ -163,7 +164,7 @@ export function useTreeNodeMutations({
     },
     onError: (error: Error) => {
       console.error("File drop error:", error);
-      setError(error.message || "Error drop files");
+      toast.error("Drop failed", { description: error.message });
     },
   });
 

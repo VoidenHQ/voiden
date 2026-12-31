@@ -1462,7 +1462,13 @@ mcpCmd
     const serverCommand = opts.localServer
       ? { command: 'node', args: [resolve(opts.localServer), 'mcp', 'serve', resolve(opts.project)] }
       : { command: 'npx', args: ['-y', `@voiden/runner@${pkg.version}`, 'mcp', 'serve', resolve(opts.project)] }
-    const installed = installMcpIntegration(opts.project, targets, MCP_SKILL_MARKDOWN, serverCommand)
+    let installed: string[]
+    try {
+      installed = installMcpIntegration(opts.project, targets, MCP_SKILL_MARKDOWN, serverCommand)
+    } catch (err: any) {
+      console.error(chalk.red(`  ✗  ${err.message}`))
+      process.exit(EXIT_USAGE_ERROR)
+    }
     if (installed.length === 0) {
       console.log(chalk.yellow('  Nothing to install.'))
       return

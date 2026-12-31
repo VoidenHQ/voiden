@@ -35,10 +35,19 @@ function findUnresolvedInText(text: string): string[] {
 }
 
 export function formatUnresolvedVariablesError(unresolved: string[]): string {
-  const envVars = unresolved.filter((name) => !name.startsWith('process.') && !name.startsWith('data.'));
+  const askVars = unresolved.filter((name) => name.startsWith('?'));
+  const envVars = unresolved.filter((name) => !name.startsWith('?') && !name.startsWith('process.') && !name.startsWith('data.'));
   const processVars = unresolved.filter((name) => name.startsWith('process.'));
   const dataVars = unresolved.filter((name) => name.startsWith('data.'));
   const parts: string[] = [];
+
+  if (askVars.length > 0) {
+    const list = askVars.map((name) => `\`${name.slice(1).trim()}\``).join(', ');
+    const flags = askVars.map((name) => `--env-var ${name.slice(1).trim()}=<value>`).join(' ');
+    parts.push(
+      `Cannot send request: unresolved ask-at-send variable(s): ${list}. Set it when sending, or in voiden-runner pass ${flags}.`,
+    );
+  }
 
   if (envVars.length > 0) {
     const list = envVars.map((name) => `\`${name}\``).join(', ');

@@ -79,6 +79,7 @@ function findVariable(doc: Node, oldSet?: DecorationSet): DecorationSet {
 
       if (variableName.startsWith('process.')) return; // handled by variableHighlighter
 
+      const isAskVariable = variableName.startsWith('?');
       const isFakerVariable = variableName.startsWith('$faker');
       const isVariableCapture = variableName.startsWith('$req') || variableName.startsWith('$res');
 
@@ -94,6 +95,14 @@ function findVariable(doc: Node, oldSet?: DecorationSet): DecorationSet {
         attrs.style = `background-color:${bg};color:${customRule.color};box-shadow:4px 0 0 0 ${bg},-4px 0 0 0 ${bg}`;
         attrs["data-variable-type"] = "custom";
         attrs["data-variable-label"] = customRule.label;
+        decorations.push(Decoration.inline(from, to, attrs));
+        return;
+      }
+
+      if (isAskVariable) {
+        attrs.class = "font-mono rounded-sm font-medium text-base variable-highlight-faker";
+        attrs["data-variable-type"] = "ask";
+        attrs["data-variable-label"] = "Ask when sending";
         decorations.push(Decoration.inline(from, to, attrs));
         return;
       }

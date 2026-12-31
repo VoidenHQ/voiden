@@ -89,6 +89,19 @@ describe('{{data.<column>}} in requests sent by the CLI adapter', () => {
     await expect(cliElectron.env.replaceVariables('{{data.token}} {{token}}')).resolves.toBe('row-token env-token')
   })
 
+  it('resolves {{?name}} from --env-var env values and fails clearly when missing', async () => {
+    const cliElectron = cliElectronForRow({ BASE_URL: baseUrl, otp: '123456' }, {}, {})
+    const ok = await cliElectron.request.sendSecure(getUser('{{BASE_URL}}/otp/{{?otp}}'))
+    expect(ok.status).toBe(200)
+    expect(received[0].url).toBe('/otp/123456')
+
+    received.length = 0
+    const missing = await cliElectronForRow({ BASE_URL: baseUrl }, {}, {}).request.sendSecure(getUser('{{BASE_URL}}/otp/{{?otp}}'))
+    expect(missing.error).toContain('unresolved ask-at-send variable(s): `otp`')
+    expect(missing.error).toContain('--env-var otp=<value>')
+    expect(received).toHaveLength(0)
+  })
+
   it('does not send a request using a column the row does not have', async () => {
     const cliElectron = cliElectronForRow({ BASE_URL: baseUrl }, {}, { id: '7' })
 

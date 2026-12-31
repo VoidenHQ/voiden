@@ -15,6 +15,8 @@ import { getFirstSectionLabel } from "@/core/editors/voiden/extensions/sectionIn
 import { expandLinkedBlocksInDoc, expandLinkedFilesInDoc } from "@/core/editors/voiden/utils/expandLinkedBlocks";
 import { injectInheritedBlocks } from "./utils/injectInheritedBlocks";
 import { findDataBlockAttrs, loadPreviewDataRow, resolveDataVariables, type DataRowContext } from "./dataRows";
+import { collectAskVariableNames } from "./askAtSend";
+import { AskAtSendCancelledError, requestAskAtSendValues } from "./askAtSendStore";
 import { applyTempOverrides, type TempOverride } from "./tempValues";
 
 interface RequestOrchestrator {
@@ -416,6 +418,15 @@ class RequestOrchestratorImpl implements RequestOrchestrator {
     requestLogger.info("Starting request execution");
     const { request, handlerEditor, resolvedSectionIndex, resolvedColorIndex, resolvedSectionLabel } =
       await this.buildRequest(editor, environment, options);
+
+    // Ask-at-send variables: ask once per send for every distinct {{?name}},
+    // remember the values for this session, and never write them to the file.
+    const askNames = collectAskVariableNames(request);
+    if (askNames.length > 0) {
+      const asked = await requestAskAtSendValues(askNames);
+      if (!asked) throw new AskAtSendCancelledError();
+      await window.electron?.env?.setAskVariables?.(asked);
+    }
 
     // Only now do we know this section is an actual request — let the caller
     // open the response panel. Deferred to here (instead of before building)

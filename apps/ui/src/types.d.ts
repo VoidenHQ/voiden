@@ -213,7 +213,8 @@ declare global {
           targetPath: string,
           fileName: string,
           fileData: Uint8Array,
-        ) => Promise<{ success: boolean; error?: string }>;
+          overwrite?: boolean,
+        ) => Promise<{ success: boolean; exists?: boolean; error?: string }>;
         dropFolder: (
           targetPath: string,
           sourcePath: string,
@@ -495,6 +496,7 @@ declare global {
           requestFilePath?: string,
           environment?: { name: string; profile: string },
         ) => Promise<string>;
+        setAskVariables: (values: Record<string, string>) => Promise<boolean>;
         forRequest: (requestFilePath: string) => Promise<Record<string, string>>;
         getKeys: (requestFilePath?: string) => Promise<string[]>;
         getYamlTrees: (profile?: string) => Promise<{

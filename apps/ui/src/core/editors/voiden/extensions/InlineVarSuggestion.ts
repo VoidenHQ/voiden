@@ -48,9 +48,9 @@ function computeGhost(textBefore: string, cursorPos: number): { ghost: string; i
     return null
   }
 
-  // {{PARTIAL  →  env vars (skip if starts with $ — that's $req/$res)
+  // {{PARTIAL  →  env vars (skip if starts with $ — that's $req/$res, or ? — ask-at-send)
   const envMatch = textBefore.match(/\{\{([\w-]+)$/)
-  if (envMatch && !envMatch[1].startsWith('process')) {
+  if (envMatch && !envMatch[1].startsWith('process') && !envMatch[1].startsWith('$')) {
     const partial = envMatch[1]
     const match = envKeys.find(
       k => k.toLowerCase().startsWith(partial.toLowerCase()) && k.toLowerCase() !== partial.toLowerCase()

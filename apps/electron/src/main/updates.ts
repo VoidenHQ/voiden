@@ -358,7 +358,11 @@ export function downloadAndInstallPackage(url: string, type: "deb" | "rpm" | "ap
   }
   const tmpPath = path.join(tmpDir, `voiden-latest.${extension}`);
   const file = fs.createWriteStream(tmpPath, { flags: "wx", mode: 0o600 });
+  let failed = false;
   const failDownload = (title: string, message: string) => {
+    // Cleaning up below can make the file stream fail too; only the first reason is the real one.
+    if (failed) return;
+    failed = true;
     setUpdateState(UpdateState.ERROR);
     showToast("error", title, message);
     file.destroy();
