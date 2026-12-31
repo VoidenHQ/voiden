@@ -1,6 +1,6 @@
 /**
- * Temporary request values UI: edit a header, param or body for one send
- * without touching the .void file, then discard it or save it to the file.
+ * Temporary request values UI: edit a header, param or body without touching
+ * the .void file, then discard it or save it to the file.
  */
 
 import { useEffect, useMemo, useState } from "react";
@@ -92,6 +92,7 @@ export function TempValuesButton({ tabId, panelId, source }: TempPanelProps) {
       key: value.key,
       value: next,
       nodeType: value.nodeType,
+      occurrence: value.occurrence,
     });
   };
 
@@ -128,7 +129,7 @@ export function TempValuesButton({ tabId, panelId, source }: TempPanelProps) {
         type="button"
         onClick={openDialog}
         className="flex items-center gap-1 px-2 py-1 rounded hover:bg-active transition-colors text-xs"
-        title="Edit values for one send without editing the file"
+        title="Edit request values without editing the file"
         style={count > 0 ? { color: "var(--warning, #facc15)" } : undefined}
       >
         <FlaskConical size={14} />
@@ -159,7 +160,7 @@ export function TempValuesButton({ tabId, panelId, source }: TempPanelProps) {
               )}
             </DialogTitle>
             <DialogDescription className="text-comment text-xs">
-              Changes here apply to the next send of this request only. The file stays untouched until you save them to it.
+              Changes here stay active for sends of this request until you Discard or Save to file. The file stays untouched until you save them.
             </DialogDescription>
           </DialogHeader>
 
@@ -177,7 +178,10 @@ export function TempValuesButton({ tabId, panelId, source }: TempPanelProps) {
               return (
                 <div key={value.id} className="space-y-1">
                   <div className="flex items-center gap-2 text-xs">
-                    <span className="font-medium text-text">{value.label}</span>
+                    <span className="font-medium text-text">
+                      {value.label}
+                      {value.occurrence > 0 ? ` (${value.occurrence + 1})` : ""}
+                    </span>
                     <span className="text-comment">{value.nodeType}</span>
                     {changed && (
                       <span
@@ -281,7 +285,7 @@ export function TempValuesBar({ tabId, panelId, source }: TempPanelProps) {
       <FlaskConical size={12} style={{ color: "var(--warning, #facc15)" }} />
       <span className="flex-1 truncate">
         <span className="font-semibold" style={{ color: "var(--warning, #facc15)" }}>Temporary</span>
-        {" "}values active for this request: {values.map((v) => v.kind === "body" ? "body" : v.key).join(", ")}
+        {" "}values active for this request (stay until discarded or saved): {values.map((v) => v.kind === "body" ? "body" : v.key).join(", ")}
       </span>
       <button
         type="button"

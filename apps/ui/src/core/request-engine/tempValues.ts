@@ -8,7 +8,7 @@
  * the document with Save to file.
  *
  * Treat this as the shared contract for ask-at-send variables (#719) too:
- * both produce values that apply to one send, never to the file on disk.
+ * both produce values that stay out of the file on disk until saved.
  */
 
 import type { Editor } from "@tiptap/core";
@@ -28,6 +28,8 @@ export interface TempOverride {
   value: string;
   /** Block type for body/bodyParam values (e.g. json_body, url-table, multipart-table). */
   nodeType?: string;
+  /** 0-based position among enabled rows sharing `key`, so `?tag=a&tag=b` edits stay separate. */
+  occurrence?: number;
 }
 
 export interface EditableValue {
@@ -37,6 +39,7 @@ export interface EditableValue {
   value: string;
   nodeType: string;
   label: string;
+  occurrence: number;
 }
 
 const TABLE_KINDS: Partial<Record<TempOverrideKind, string>> = {
@@ -65,11 +68,12 @@ const BODY_LABELS: Record<string, string> = {
   "multipart-table": "Multipart body",
 };
 
-export const tempOverrideId = (override: Pick<TempOverride, "kind" | "key" | "nodeType">): string => {
+export const tempOverrideId = (override: Pick<TempOverride, "kind" | "key" | "nodeType" | "occurrence">): string => {
+  const occurrence = override.occurrence ?? 0;
   if (override.kind === "bodyParam" || override.kind === "body") {
-    return `${override.kind}:${override.nodeType ?? ""}:${override.key}`;
+    return `${override.kind}:${override.nodeType ?? ""}:${override.key}#${occurrence}`;
   }
-  return `${override.kind}:${override.key}`;
+  return `${override.kind}:${override.key}#${occurrence}`;
 };
 
 /** Text of a JSON/ProseMirror node, including text nested in paragraphs/inline atoms. */
@@ -133,7 +137,16 @@ export function collectEditableValues(
   sectionIndex = 0,
 ): EditableValue[] {
   const values: EditableValue[] = [];
+  const occurrences = new Map<string, number>();
   let bodyOrdinal = 0;
+
+  const nextOccurrence = (kind: TempOverrideKind, key: string, nodeType: string) => {
+    const base = `${kind}:${nodeType}:${key}`;
+    const occurrence = occurrences.get(base) ?? 0;
+    occurrences.set(base, occurrence + 1);
+    return occurrence;
+  };
+
   for (const node of sectionNodes(doc, sectionIndex)) {
     const typeName = typeof node?.type === "string" ? node.type : node?.type?.name;
     if (!typeName) continue;
@@ -146,13 +159,15 @@ export function collectEditableValues(
         const key = nodeText(cells[0]).trim();
         const value = nodeText(cells[1]);
         if (!key || !value) continue;
+        const occurrence = nextOccurrence(kind, key, typeName);
         values.push({
-          id: tempOverrideId({ kind, key, nodeType: typeName }),
+          id: tempOverrideId({ kind, key, nodeType: typeName, occurrence }),
           kind,
           key,
           value,
           nodeType: typeName,
           label: key,
+          occurrence,
         });
       }
     }
@@ -166,13 +181,15 @@ export function collectEditableValues(
         if (typeName === "multipart-table" && rowHasFile(cells[1])) continue;
         const value = nodeText(cells[1]);
         if (!value) continue;
+        const occurrence = nextOccurrence("bodyParam", key, typeName);
         values.push({
-          id: tempOverrideId({ kind: "bodyParam", key, nodeType: typeName }),
+          id: tempOverrideId({ kind: "bodyParam", key, nodeType: typeName, occurrence }),
           kind: "bodyParam",
           key,
           value,
           nodeType: typeName,
           label: `${BODY_LABELS[typeName] ?? typeName} · ${key}`,
+          occurrence,
         });
       }
     }
@@ -188,6 +205,7 @@ export function collectEditableValues(
         value: node.attrs.body,
         nodeType: typeName,
         label: BODY_LABELS[typeName] ?? typeName,
+        occurrence: 0,
       });
     }
   }
@@ -202,7 +220,14 @@ function upsertRow(request: any, listKey: string, override: TempOverride, caseIn
     const b = override.key;
     return caseInsensitive ? a.toLowerCase() === b.toLowerCase() : a === b;
   };
-  const index = rows.findIndex((row) => row && sameKey(row.key));
+  const occurrence = override.occurrence ?? 0;
+  let seen = 0;
+  const index = rows.findIndex((row) => {
+    if (!row || !sameKey(row.key)) return false;
+    if (seen === occurrence) return true;
+    seen++;
+    return false;
+  });
   if (index >= 0) {
     rows[index] = { ...rows[index], value: override.value, enabled: true };
     return;
@@ -257,6 +282,7 @@ export function saveOverridesToDocument(editor: Editor, sectionIndex: number, ov
 
   let section = 0;
   let bodyOrdinal = 0;
+  const occurrences = new Map<string, number>();
   doc.forEach((node, offset) => {
     if (node.type.name === "request-separator") {
       section++;
@@ -272,16 +298,27 @@ export function saveOverridesToDocument(editor: Editor, sectionIndex: number, ov
     if (tableKind || isFormTable) {
       const table = node.firstChild;
       if (!table || table.type.name !== "table") return;
+      const kind: TempOverrideKind = tableKind ?? "bodyParam";
       table.forEach((row, rowOffset) => {
         if (row.type.name !== "tableRow") return;
+        if (row.attrs?.disabled === true) return;
         const rowPos = offset + 1 + 1 + rowOffset;
         const key = nodeText(row.child(0)?.toJSON()).trim();
+        const valueCell = row.child(1);
+        const valueText = nodeText(valueCell?.toJSON());
+        if (!key || !valueText) return;
+        if (node.type.name === "multipart-table" && rowHasFile(valueCell?.toJSON())) return;
+        const base = `${kind}:${node.type.name}:${key}`;
+        const occurrence = occurrences.get(base) ?? 0;
+        occurrences.set(base, occurrence + 1);
+        const override = byId.get(
+          tempOverrideId({ kind, key, nodeType: node.type.name, occurrence }),
+        );
+        if (!override) return;
         let cellOffset = 0;
         row.forEach((cell, _off, cellIndex) => {
           if (cellIndex === 1) {
-            const kind: TempOverrideKind = tableKind ?? "bodyParam";
-            const override = byId.get(tempOverrideId({ kind, key, nodeType: node.type.name }));
-            if (override && nodeText(cell.toJSON()) !== override.value) {
+            if (nodeText(cell.toJSON()) !== override.value) {
               edits.push({ pos: rowPos + 1 + cellOffset, kind: "cell", value: override.value });
             }
           }

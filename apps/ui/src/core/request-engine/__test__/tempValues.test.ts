@@ -10,6 +10,7 @@ import TableHeader from "@tiptap/extension-table-header";
 import { CustomTable } from "@/core/editors/voiden/nodes/CustomTable";
 import { CustomTableRow } from "@/core/editors/voiden/nodes/CustomTableRow";
 import { requestOrchestrator } from "@/core/request-engine/requestOrchestrator";
+import { collectAskVariableNames } from "@/core/request-engine/askAtSend";
 import {
   applyTempOverrides,
   collectEditableValues,
@@ -79,7 +80,12 @@ const docContent = [
   {
     type: "query-table",
     attrs: { importedFrom: "" },
-    content: [table([{ key: "page", value: "1" }])],
+    content: [table([
+      { key: "page", value: "1" },
+      { key: "tag", value: "a" },
+      { key: "tag", value: "b" },
+      { key: "tag", value: "disabled", disabled: true },
+    ])],
   },
   {
     type: "url-table",
@@ -121,6 +127,10 @@ describe("temporary values", () => {
     // Disabled rows aren't sent, so they are not offered for override.
     expect(byId[tempOverrideId({ kind: "header", key: "X-Off", nodeType: "headers-table" })]).toBeUndefined();
     expect(byId[tempOverrideId({ kind: "param", key: "page", nodeType: "query-table" })].value).toBe("1");
+    // Rows sharing a key get separate ids/occurrences; disabled duplicates are skipped.
+    const tagValues = values.filter((v) => v.kind === "param" && v.key === "tag");
+    expect(tagValues.map((v) => [v.value, v.occurrence])).toEqual([["a", 0], ["b", 1]]);
+    expect(new Set(tagValues.map((v) => v.id)).size).toBe(2);
     expect(byId[tempOverrideId({ kind: "bodyParam", key: "name", nodeType: "url-table" })].value).toBe("alice");
     expect(byId[tempOverrideId({ kind: "body", key: "body-1", nodeType: "json_body" })].value).toBe('{"name":"alice"}');
     // Section 1's header does not leak into section 0.
@@ -236,5 +246,64 @@ describe("temporary values", () => {
       { key: "page", value: "2", enabled: true },
       { key: "sort", value: "asc", enabled: true, omitIfUnresolved: false },
     ]);
+  });
+
+  it("keeps duplicate-key rows separate when applying overrides and saving to the document", () => {
+    editor = buildEditor();
+    const edited = collectEditableValues(editor.getJSON(), 0).find(
+      (v) => v.kind === "param" && v.key === "tag" && v.occurrence === 1,
+    );
+    expect(edited?.value).toBe("b");
+
+    const request = {
+      params: [
+        { key: "tag", value: "a", enabled: true },
+        { key: "tag", value: "b", enabled: true },
+      ],
+    };
+    applyTempOverrides(request, [{ kind: "param", key: "tag", value: "temp-b", nodeType: "query-table", occurrence: 1 }]);
+    expect(request.params).toEqual([
+      { key: "tag", value: "a", enabled: true },
+      { key: "tag", value: "temp-b", enabled: true },
+    ]);
+  });
+
+  it("saveOverridesToDocument updates only the edited duplicate row", () => {
+    editor = buildEditor();
+    const edited = collectEditableValues(editor.getJSON(), 0).find(
+      (v) => v.kind === "param" && v.key === "tag" && v.occurrence === 0,
+    );
+    expect(edited).toBeTruthy();
+    const changed = saveOverridesToDocument(editor, 0, [
+      { kind: "param", key: "tag", value: "saved-a", nodeType: "query-table", occurrence: 1 },
+    ]);
+    expect(changed).toBe(true);
+    const json = editor.getJSON() as any;
+    const rows = json.content.find((n: any) => n.type === "query-table").content[0].content;
+    expect(rows[1].content[0].content[0].content[0].text).toBe("tag");
+    expect(rows[1].content[1].content[0].content[0].text).toBe("a");
+    expect(rows[2].content[0].content[0].content[0].text).toBe("tag");
+    expect(rows[2].content[1].content[0].content[0].text).toBe("saved-a");
+    expect(rows[3].content[1].content[0].content[0].text).toBe("disabled");
+  });
+
+  it("temporary values containing {{?name}} still ask for the ask-at-send variable", async () => {
+    const handler = () => ({
+      url: "https://example.com/{{?otp}}",
+      headers: [],
+      params: [],
+      path_params: [],
+      body: "",
+    });
+    requestOrchestrator.registerRequestHandler(handler);
+    try {
+      const { request } = await requestOrchestrator.buildRequest(buildEditor(), undefined, {
+        sectionIndex: 0,
+        tempOverrides: [{ kind: "header", key: "Authorization", value: "Bearer {{?token}}", nodeType: "headers-table" }],
+      });
+      expect(collectAskVariableNames(request)).toEqual(["otp", "token"]);
+    } finally {
+      requestOrchestrator.clear();
+    }
   });
 });
