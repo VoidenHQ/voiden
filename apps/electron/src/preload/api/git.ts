@@ -44,6 +44,10 @@ export const gitApi = {
   resolveConflict: (file: string, resolution: 'current' | 'incoming' | 'both', sectionIndex?: number) =>
     ipcRenderer.invoke("git:resolveConflict", file, resolution, sectionIndex),
   getFileContent: (file: string, repo?: string | null) => ipcRenderer.invoke("git:getFileContent", file, repo),
+  getStagedFiles: (files: string[], repo?: string | null): Promise<Array<{ path: string; content: string }>> =>
+    ipcRenderer.invoke("git:getStagedFiles", files, repo),
+  updateStagedFile: (file: string, content: string, repo?: string | null) =>
+    ipcRenderer.invoke("git:updateStagedFile", file, content, repo),
   saveResolvedFile: (file: string, content: string, repo?: string | null) => ipcRenderer.invoke("git:saveResolvedFile", file, content, repo),
   uncommit: () => ipcRenderer.invoke("git:uncommit"),
 };

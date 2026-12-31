@@ -17,6 +17,16 @@ import { useCommitHistoryHeight } from "@/core/stores/commitHistoryHeight";
 import { ConflictResolver } from "./ConflictResolver";
 import { Tip } from "@/core/components/ui/Tip";
 import { getGitErrorMessage, getGitErrorSummary } from "@/core/git/utils/gitErrorMessage";
+import { SecretCommitWarning, type SecretFileEntry } from "./SecretCommitWarning";
+import {
+  detectHardcodedSecrets,
+  loadIgnoredSecrets,
+  replaceSecretWithVariable,
+  saveIgnoredSecrets,
+  uniqueEnvName,
+  type SecretFinding,
+} from "@/core/git/utils/hardcodedSecrets";
+import { addEnvVariables } from "@/core/onboarding/envTree";
 
 /** Rows rendered per list before "Show more". */
 const ROW_PAGE = 200;
@@ -102,6 +112,8 @@ const GitSourceControlBody = () => {
     }
   };
   const [commitMessage, setCommitMessage] = useState("");
+  const [secretFiles, setSecretFiles] = useState<SecretFileEntry[]>([]);
+  const [secretBusy, setSecretBusy] = useState<"moving" | "committing" | null>(null);
   const [stagedOpen, setStagedOpen] = useState(true);
   const [changesOpen, setChangesOpen] = useState(true);
   const [historyOpen, setHistoryOpen] = useState(true);
@@ -284,6 +296,36 @@ const GitSourceControlBody = () => {
     }
   };
 
+  const performCommit = async (message: string) => {
+    const stagedCount = status?.staged.length ?? 0;
+    try {
+      await commitAsync(message);
+      setCommitMessage("");
+      setSecretFiles([]);
+      toast.success("Changes committed", {
+        description: `Committed ${stagedCount} file(s)`,
+      });
+    } catch (error: any) {
+      toast.error("Failed to commit", {
+        description: getGitErrorMessage(error),
+      });
+    }
+  };
+
+  const scanStagedSecrets = async (): Promise<SecretFileEntry[]> => {
+    const stagedVoidFiles = (status?.staged ?? []).filter((file) => file.endsWith(".void"));
+    if (stagedVoidFiles.length === 0) return [];
+    const blobs = (await window.electron?.git.getStagedFiles(stagedVoidFiles, repos?.selected ?? null)) ?? [];
+    const ignored = loadIgnoredSecrets();
+    return blobs
+      .map((blob) => ({
+        path: blob.path,
+        content: blob.content,
+        findings: detectHardcodedSecrets(blob.content, blob.path).filter((finding) => !ignored.has(finding.fingerprint)),
+      }))
+      .filter((entry) => entry.findings.length > 0);
+  };
+
   const handleCommit = async () => {
     if (!commitMessage.trim()) {
       toast.error("Commit message required", {
@@ -299,19 +341,84 @@ const GitSourceControlBody = () => {
       return;
     }
 
-    const stagedCount = status.staged.length;
-
     try {
-      await commitAsync(commitMessage);
-      setCommitMessage("");
+      const findings = await scanStagedSecrets();
+      if (findings.length > 0) {
+        setSecretFiles(findings);
+        return;
+      }
+    } catch {
+      // Secret scanning must never block a commit when the repo read fails.
+    }
+    await performCommit(commitMessage);
+  };
 
-      toast.success("Changes committed", {
-        description: `Committed ${stagedCount} file(s)`,
+  const handleIgnoreSecret = (finding: SecretFinding) => {
+    const ignored = loadIgnoredSecrets();
+    ignored.add(finding.fingerprint);
+    saveIgnoredSecrets(ignored);
+  };
+
+  const handleSecretCommitAnyway = async () => {
+    setSecretBusy("committing");
+    try {
+      await performCommit(commitMessage);
+    } finally {
+      setSecretBusy(null);
+    }
+  };
+
+  const handleMoveSecretsAndCommit = async () => {
+    setSecretBusy("moving");
+    try {
+      const ignored = loadIgnoredSecrets();
+      const activeByFile = secretFiles
+        .map((entry) => ({
+          ...entry,
+          findings: entry.findings.filter((finding) => !ignored.has(finding.fingerprint)),
+        }))
+        .filter((entry) => entry.findings.length > 0);
+      const nameByValue = new Map<string, string>();
+      const privateVars: Record<string, string> = {};
+
+      if (activeByFile.length === 0) {
+        setSecretFiles([]);
+        await performCommit(commitMessage);
+        return;
+      }
+
+      await addEnvVariables((target) => {
+        const existing = { ...target.existing };
+        for (const entry of activeByFile) {
+          for (const finding of entry.findings) {
+            if (nameByValue.has(finding.value)) continue;
+            const name = uniqueEnvName(existing, finding.suggestedName, finding.value);
+            nameByValue.set(finding.value, name);
+            privateVars[name] = finding.value;
+            existing[name] = finding.value;
+          }
+        }
+        return { publicVars: {}, privateVars };
       });
-    } catch (error: any) {
-      toast.error("Failed to commit", {
-        description: getGitErrorMessage(error),
-      });
+
+      for (const entry of activeByFile) {
+        let content = entry.content;
+        // Replace from the end so earlier offsets stay valid.
+        for (const finding of [...entry.findings].sort((a, b) => b.start - a.start)) {
+          const name = nameByValue.get(finding.value);
+          if (name) content = replaceSecretWithVariable(content, finding, name);
+        }
+        if (content !== entry.content) {
+          await window.electron?.git.updateStagedFile(entry.path, content, repos?.selected ?? null);
+        }
+      }
+      refetchStatus();
+      setSecretFiles([]);
+      await performCommit(commitMessage);
+    } catch (error: unknown) {
+      toast.error("Couldn't move secrets", { description: getGitErrorMessage(error) });
+    } finally {
+      setSecretBusy(null);
     }
   };
 
@@ -715,6 +822,17 @@ const GitSourceControlBody = () => {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {/* Pre-commit hardcoded secret warning */}
+      <SecretCommitWarning
+        open={secretFiles.length > 0}
+        files={secretFiles}
+        busy={secretBusy}
+        onIgnore={handleIgnoreSecret}
+        onMoveAndCommit={handleMoveSecretsAndCommit}
+        onCommitAnyway={handleSecretCommitAnyway}
+        onCancel={() => { if (!secretBusy) setSecretFiles([]); }}
+      />
+
       {/* Branch header */}
       <div className="px-3 py-2 border-b border-border flex-shrink-0 relative">
         <div className="flex items-center gap-2">

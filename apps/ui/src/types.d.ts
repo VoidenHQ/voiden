@@ -308,6 +308,10 @@ declare global {
         ) => Promise<{ clonedPath: string; clonedInPlace: boolean; isNewProject: boolean; lfsWarning?: boolean; emptyRepo?: boolean }>;
         stage: (files: string[]) => Promise<boolean>;
         unstage: (files: string[]) => Promise<boolean>;
+        /** Staged (index) contents of the given .void files, for the pre-commit secret check. */
+        getStagedFiles: (files: string[], repo?: string | null) => Promise<Array<{ path: string; content: string }>>;
+        /** Replace a staged file's index entry (and clean working-tree copy) with edited content. */
+        updateStagedFile: (file: string, content: string, repo?: string | null) => Promise<{ success: boolean }>;
         commit: (message: string) => Promise<any>;
         discard: (files: string[]) => Promise<boolean>;
         getLog: (limit?: number) => Promise<{
