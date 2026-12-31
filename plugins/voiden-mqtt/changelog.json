@@ -1,0 +1,20 @@
+[
+  {
+    "version": "0.1.0",
+    "date": "2026-12-31",
+    "title": "First Release",
+    "description": "Connect to MQTT brokers from a .void file and test publish/subscribe flows with a live message log.",
+    "changes": {
+      "Added": [
+        "MQTT connection block (/mqtt): mqtt://, mqtts://, ws:// and wss:// URLs with username, password, client id, keepalive, clean session and MQTT 3.1.1 or 5",
+        "TLS options: CA, client certificate and key (or a .p12/.pfx), with project-relative paths and {{variables}}",
+        "Publish block (/mqtt-publish): topic, payload, QoS 0/1/2 and retain",
+        "Subscribe block (/mqtt-subscribe): one topic filter per line, each with its own QoS",
+        "Live message log in the response panel: incoming and sent messages with topic, QoS, retain, time and pretty-printed JSON payloads",
+        "Publish more messages from the live log while connected, and Disconnect to close the session",
+        "{{variables}} in the URL, credentials, topics and payloads are resolved in the main process, with secrets masked in errors and history",
+        "Re-running a request replaces its previous connection instead of leaking sockets"
+      ]
+    }
+  }
+]

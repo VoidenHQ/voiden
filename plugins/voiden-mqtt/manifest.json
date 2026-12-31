@@ -1,0 +1,44 @@
+{
+  "id": "voiden-mqtt",
+  "name": "Voiden MQTT",
+  "description": "Connect to an MQTT broker over TCP, TLS or WebSocket, publish and subscribe to topics with QoS and retain options, and watch messages in a live log",
+  "version": "0.1.0",
+  "voidenVersion": ">=2.5.0",
+  "author": "Voiden Community",
+  "priority": 46,
+  "mainProcess": true,
+  "readme": "Type /mqtt in a .void file to add an MQTT request: a connection block (mqtt://host:1883, mqtts://, ws:// or wss://, with username, password, client id and TLS certificate paths) plus publish and subscribe blocks. Run it with the Run button or Cmd/Ctrl+Enter: it connects, subscribes with the chosen QoS, publishes your messages (QoS 0/1/2, retain) and opens a live log in the response panel where new messages appear as they arrive and you can publish more while connected.",
+  "permissions": [],
+  "capabilities": {
+    "blocks": {
+      "owns": ["mqtt-connection", "mqtt-publish", "mqtt-subscribe", "mqtt-log"],
+      "allowExtensions": false,
+      "description": "Owns 4 block types: MQTT connection, publish, subscribe and the live message log"
+    },
+    "requestPipeline": {
+      "buildHandler": true,
+      "responseHandler": true,
+      "streamingHandler": true,
+      "description": "Builds `mqtt` requests and renders the live message log; the main process registers the `mqtt` executor"
+    },
+    "slashCommands": {
+      "groups": [
+        {
+          "name": "mqtt",
+          "commands": ["Insert MQTT Request"]
+        }
+      ]
+    }
+  },
+  "features": [
+    "Connect over TCP (mqtt://), TLS (mqtts://), WebSocket (ws://) or secure WebSocket (wss://)",
+    "Username and password, client id, keepalive, clean session and MQTT 3.1.1 or 5",
+    "Certificates: CA, client certificate and key (PEM or PFX paths), with {{variables}} and project-relative paths",
+    "Publish messages with QoS 0/1/2 and retain",
+    "Subscribe to one or more topic filters, each with its own QoS (topic or topic:qos per line)",
+    "Live message log in the response panel: new messages appear as they arrive, with topic, QoS, retain flag, time and pretty-printed JSON payloads",
+    "Publish additional messages from the live log while connected, and disconnect when done",
+    "{{variables}} in the URL, credentials, topics and payloads are resolved in the main process, so passwords stay out of the file",
+    "Re-running a request replaces its previous connection instead of leaking sockets"
+  ]
+}
