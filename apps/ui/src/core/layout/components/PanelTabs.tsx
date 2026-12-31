@@ -15,7 +15,7 @@ import {
   ChevronDown,
   Check,
   MoreHorizontal,
-  FolderCog, Cookie
+  FolderCog, Cookie, Radio
 } from "lucide-react";
 import { useProjectLock } from "@/core/file-system/hooks";
 import { cn, isMac } from "@/core/lib/utils";
@@ -93,6 +93,7 @@ const getTabIcon = (tab: Tab): JSX.Element => {
   if (tab.type === "grpc") return <Server size={14} />;
   if (tab.type === "environmentEditor") return <Settings2 size={14} />;
   if (tab.type === "cookieJar") return <Cookie size={14} />;
+  if (tab.type === "trafficRecorder") return <Radio size={14} />;
 
   // For document tabs, check file name and extension. Unsaved/new tabs have
   // no `source` yet (nothing written to disk), so fall back to `title` —

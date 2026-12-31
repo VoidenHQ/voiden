@@ -625,6 +625,15 @@ declare global {
         disable: () => Promise<{ success: boolean; message?: string }>;
         status: () => Promise<{ registered: boolean; cliInstalled: boolean }>;
       };
+      trafficRecorder: {
+        getState: () => Promise<{ status: any; exchanges: any[] }>;
+        start: (options?: { port?: number; filter?: string[]; interceptHttps?: boolean; upstreamRejectUnauthorized?: boolean }) => Promise<{ status: any; exchanges: any[] }>;
+        stop: () => Promise<{ status: any }>;
+        clear: () => Promise<{ status: any; exchanges: any[] }>;
+        remove: (id: string) => Promise<{ status: any; exchanges: any[] }>;
+        onExchange: (callback: (entry: any) => void) => () => void;
+        onStatus: (callback: (status: any) => void) => () => void;
+      };
     };
     platform: NodeJS.Platform;
   }
