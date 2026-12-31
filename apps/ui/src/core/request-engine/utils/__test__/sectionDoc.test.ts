@@ -13,7 +13,7 @@ vi.mock("@/main", () => ({ getQueryClient: () => ({ getQueryData: () => ({ activ
 vi.mock("@/core/stores/blockContentStore", () => ({ useBlockContentStore: { getState: () => ({ blocks: {} }) } }));
 vi.mock("@/core/editors/voiden/markdownConverter", () => ({ parseMarkdown: (file: string) => ({ type: "doc", content: files[file] }) }));
 
-const { getSectionDoc } = await import("../sectionDoc");
+const { getSectionDoc, sectionIndexAt, sectionBlockPos } = await import("../sectionDoc");
 const { sectionIdAt } = await import("../../stores/responseRunsStore");
 
 const imported = { importedFrom: { default: null } };
@@ -69,5 +69,26 @@ describe("section ids with linked files", () => {
   it("uses the editor's own document when nothing is linked", async () => {
     const editor = editorWith(request, separator("b"), request);
     expect(await getSectionDoc(editor)).toBe(editor.state.doc);
+  });
+});
+
+describe("finding a request's section with linked files", () => {
+  // Offsets: every block here is 1 long.
+  const editor = editorWith(link("target.void"), separator("own"), request, separator("last"), request);
+
+  it("counts the linked requests above a position", async () => {
+    expect(await sectionIndexAt(editor, 0)).toBe(0);
+    expect(await sectionIndexAt(editor, 2)).toBe(2);
+    expect(await sectionIndexAt(editor, 4)).toBe(3);
+  });
+
+  it("counts as before when nothing is linked", async () => {
+    const plain = editorWith(separator("a"), request, separator("b"), request);
+    expect(await sectionIndexAt(plain, 1)).toBe(1);
+    expect(await sectionIndexAt(plain, 3)).toBe(2);
+  });
+
+  it("finds the block of each section, and the link for a linked request", async () => {
+    expect(await Promise.all([0, 1, 2, 3, 4].map((i) => sectionBlockPos(editor, i)))).toEqual([0, 0, 2, 4, null]);
   });
 });

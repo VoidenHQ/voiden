@@ -238,16 +238,10 @@ class RequestOrchestratorImpl implements RequestOrchestrator {
           });
         } else if (options?.sectionIndex !== undefined) {
           // Look up the colorIndex for the given sectionIndex
-          let sepIdx = 0;
-          editor.state.doc.forEach((child) => {
-            if (child.type.name === "request-separator") {
-              sepIdx++;
-              if (sepIdx === sectionIndex) {
-                resolvedColorIndex = typeof child.attrs.colorIndex === "number" ? child.attrs.colorIndex : undefined;
-                resolvedSectionLabel = child.attrs.label || undefined;
-              }
-            }
-          });
+          const separators = (originalGetJSON().content ?? []).filter((n: any) => n.type === "request-separator");
+          const attrs = separators[sectionIndex - 1]?.attrs;
+          resolvedColorIndex = typeof attrs?.colorIndex === "number" ? attrs.colorIndex : undefined;
+          resolvedSectionLabel = attrs?.label || undefined;
         }
         resolvedSectionIndex = sectionIndex;
       }

@@ -118,7 +118,7 @@ const LinkedFileNodeView = ({ node, editor, getPos }: any) => {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const queryClient = useQueryClient();
   const nodeRef = useRef<HTMLDivElement>(null);
-  const { runSection } = useSendRestRequest(editor);
+  const { refetchFromElement } = useSendRestRequest(editor);
 
   const fileName = originalFile?.split("/").pop() || "Unknown file";
 
@@ -139,16 +139,7 @@ const LinkedFileNodeView = ({ node, editor, getPos }: any) => {
 
   const handlePlay = (e: React.MouseEvent) => {
     e.preventDefault();
-    // Count separators before this node's ProseMirror position — more reliable
-    // than DOM walking since atom nodes may have extra wrapper elements.
-    const nodePos = getPos();
-    let sectionIndex = 0;
-    editor.state.doc.forEach((child: any, offset: number) => {
-      if (child.type.name === "request-separator" && offset < nodePos) {
-        sectionIndex++;
-      }
-    });
-    runSection(sectionIndex);
+    refetchFromElement(e.currentTarget as HTMLElement);
   };
 
   const handleUnlink = (e: React.MouseEvent) => {
