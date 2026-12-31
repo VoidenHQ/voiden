@@ -22,6 +22,7 @@ import { registerPluginSettingsIpcHandlers } from "./main/ipc/pluginSettings";
 import { registerAppIpcHandlers } from "./main/ipc/app";
 import { registerRequestIpcHandler } from "./main/ipc/request";
 import { registerCookieIpcHandlers } from "./main/cookies";
+import { registerTrafficRecorderIpcHandlers, stopTrafficRecorder } from "./main/trafficRecorder";
 import { registerSearchIpcHandler } from "./main/ipc/search";
 import { registerContextMenuIpcHandlers } from "./main/ipc/contextMenus";
 import { registerThemeIpcHandlers } from "./main/ipc/themes";
@@ -191,6 +192,7 @@ app.on("ready", async () => {
   registerAppIpcHandlers();
   registerRequestIpcHandler();
   registerCookieIpcHandlers();
+  registerTrafficRecorderIpcHandlers();
   registerSearchIpcHandler();
   registerContextMenuIpcHandlers();
   registerThemeIpcHandlers();
@@ -305,6 +307,7 @@ app.on("before-quit", (event) => {
     if (!(await resolveUnsavedTabs(BrowserWindow.getAllWindows(), win, "quit"))) return; // Cancelled — abort quitting
 
     await unloadMainProcessExtensions();
+    await stopTrafficRecorder();
     closeAllWatchers();
     isQuittingAfterFlush = true;
     // The windows close next; they have been answered for already.

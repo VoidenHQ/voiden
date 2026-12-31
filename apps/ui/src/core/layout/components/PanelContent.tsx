@@ -6,6 +6,7 @@ import { ExtensionDetails } from "@/core/extensions/components/ExtensionDetails"
 import { VoidenEditor } from "@/core/editors/voiden/VoidenEditor";
 import { SettingsContent } from "@/core/settings/components/SettingsContent";
 import { CookieJarScreen } from "@/core/cookies/CookieJarScreen";
+import { TrafficRecorderScreen } from "@/core/trafficRecorder/TrafficRecorderScreen";
 import { usePluginStore, useEditorEnhancementStore } from "@/plugins";
 import { TerminalManager } from "@/core/terminal/components/TerminalManager";
 import StartScreen from "@/core/screens/StartScreen";
@@ -1094,6 +1095,15 @@ const PanelContentInner = ({ panelId }: { panelId: string }) => {
     // Keep the open editors mounted (hidden), as the other non-document tabs do. Without them every
     // editor is destroyed here and rebuilt on the way back, which takes seconds for a large file.
     return <>{cachedEditorsBlock}<CookieJarScreen /></>;
+  }
+
+  if (tabContent.type === "trafficRecorder") {
+    editorActions.forEach((action) => {
+      if (action && action.predicate) {
+        action.predicate({ title: '' });
+      }
+    });
+    return <>{cachedEditorsBlock}<TrafficRecorderScreen /></>;
   }
 
   if (tabContent.type === "extensionDetails") {

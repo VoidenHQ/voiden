@@ -5,6 +5,7 @@ import { stateApi } from "./state";
 import { terminalApi } from "./terminal";
 import { themesApi } from "./themes";
 import { autosaveApi } from "./autosave";
+import { trafficRecorderApi } from "./trafficRecorder";
 import { loggerAPI, processMonitorAPI } from "../loggerBridge";
 import {
   directoriesApi,
@@ -60,6 +61,7 @@ export const electronApi = {
   env: envApi,
   request: requestApi,
   cookies: cookiesApi,
+  trafficRecorder: trafficRecorderApi,
   script: scriptApi,
   fileLink: fileLinkApi,
   userSettings: userSettingsApi,

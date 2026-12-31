@@ -964,6 +964,9 @@ export const ipcStateHandlers = () => {
       case "cookieJar":
         return { type: "cookieJar", tabId, title };
 
+      case "trafficRecorder":
+        return { type: "trafficRecorder", tabId, title };
+
       default:
         throw new Error("unsupported tab type");
     }
