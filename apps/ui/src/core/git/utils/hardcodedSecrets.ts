@@ -225,6 +225,27 @@ const collectTables = (node: YamlNode, out: Node[]): void => {
   }
 };
 
+const collectAllScalars = (
+  node: YamlNode,
+  offset: number,
+  out: ScalarInfo[],
+): void => {
+  const info = toScalarInfo(node, offset);
+  if (info) {
+    out.push(info);
+    return;
+  }
+  if (isMap(node)) {
+    node.items.forEach((pair) =>
+      collectAllScalars(pair?.value as YamlNode, offset, out),
+    );
+  } else if (isSeq(node)) {
+    node.items.forEach((child) =>
+      collectAllScalars(child as YamlNode, offset, out),
+    );
+  }
+};
+
 const isPlaceholder = (value: string): boolean => /\{\{[^{}]+\}\}/.test(value);
 
 const shortHash = (value: string): string => {
@@ -310,6 +331,7 @@ export function detectHardcodedSecrets(
 ): SecretFinding[] {
   const findings: SecretFinding[] = [];
   const structuredRanges: Array<{ start: number; end: number }> = [];
+  const yamlScalars: ScalarInfo[] = [];
 
   const addFinding = (input: {
     start: number;
@@ -358,6 +380,7 @@ export function detectHardcodedSecrets(
     if (!doc || doc.errors.length > 0) continue;
     const root = doc.contents;
     if (!isMap(root)) continue;
+    collectAllScalars(root, yamlStart, yamlScalars);
     const type = scalarText(mapGet(root, "type"));
     const attrs = mapGet(root, "attrs");
 
@@ -421,17 +444,35 @@ export function detectHardcodedSecrets(
     pattern.re.lastIndex = 0;
     let match: RegExpExecArray | null;
     while ((match = pattern.re.exec(content))) {
+      const matched = match[0];
       const start = match.index;
-      const end = start + match[0].length;
+      const end = start + matched.length;
       if (
         structuredRanges.some((range) => start < range.end && end > range.start)
       )
         continue;
+      const wholeScalar = yamlScalars.find(
+        (scalar) =>
+          start >= scalar.start &&
+          end <= scalar.end &&
+          scalar.value.trim() === matched,
+      );
+      if (wholeScalar) {
+        addFinding({
+          start: wholeScalar.start,
+          end: wholeScalar.end,
+          label: pattern.label,
+          value: matched,
+          suggestedName: pattern.suggestedName,
+          quoteAsYaml: true,
+        });
+        continue;
+      }
       addFinding({
         start,
         end,
         label: pattern.label,
-        value: match[0],
+        value: matched,
         suggestedName: pattern.suggestedName,
         quoteAsYaml: false,
       });

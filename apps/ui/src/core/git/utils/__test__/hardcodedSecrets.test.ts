@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import YAML from "yaml";
 import {
   detectHardcodedSecrets,
   replaceSecretWithVariable,
@@ -140,6 +141,32 @@ describe("replaceSecretWithVariable", () => {
     expect(replaceSecretWithVariable(content, finding, "GITHUB_TOKEN")).toBe(
       "key = {{GITHUB_TOKEN}}\n",
     );
+  });
+
+  it("quotes a token that is a whole YAML scalar so the block parses as text", () => {
+    const content = fence(
+      [
+        "type: headers-table",
+        "attrs:",
+        "  uid: h1",
+        "content:",
+        "  - type: table",
+        "    rows:",
+        "      - row:",
+        "          - X-Api-Token",
+        "          - ghp_abcdefghijklmnopqrstuvwxyz123456",
+      ].join("\n"),
+    );
+    const [finding] = detectHardcodedSecrets(content, "req.void");
+    expect(finding.quoteAsYaml).toBe(true);
+    const updated = replaceSecretWithVariable(content, finding, "GITHUB_TOKEN");
+    expect(updated).toContain('"{{GITHUB_TOKEN}}"');
+    const yaml = updated.match(/```void\n---\n([\s\S]*?)\n---\n```/)?.[1];
+    const parsed = YAML.parse(yaml!);
+    expect(parsed.content[0].rows[0].row).toEqual([
+      "X-Api-Token",
+      "{{GITHUB_TOKEN}}",
+    ]);
   });
 });
 
