@@ -20,6 +20,7 @@ import { expandLinkedBlocksInDoc, expandLinkedFilesInDoc } from "@/core/editors/
 import { dataRowContext, findDataBlockAttrs, loadDocumentDataRows, type DataRowContext } from "../dataRows";
 import { useDataRunStore } from "../stores/dataRunStore";
 import { UnresolvedVariablesError } from "../utils/collectUnresolvedVariables";
+import { getSectionDoc, sectionIndexAt, sectionIndexOfElement } from "../utils/sectionDoc";
 import { getSectionLabelAndColorByIndex } from "@/core/editors/voiden/extensions/sectionIndicator";
 import {
   getExecutableSectionIndices,
@@ -104,26 +105,18 @@ export const useSendRestRequest = (_editor: Editor) => {
         sectionIndexOverrideRef.current = undefined; // Clear after reading
 
         if (sectionIndex === undefined) {
-          const nodePos = editor.state.selection.$from.pos;
-          sectionIndex = 0;
-          editor.state.doc.forEach((child: any, offset: number) => {
-            if (child.type.name === "request-separator" && offset < nodePos) {
-              sectionIndex++;
-            }
-          });
+          sectionIndex = await sectionIndexAt(editor, editor.state.selection.$from.pos);
         }
-        // Fallback to ProseMirror selection
-        const cursorPos = sectionIndex !== undefined ? undefined : editor.state.selection.$from.pos;
-        console.log('[useSendRequest] sectionIndex:', sectionIndex, 'cursorPos:', cursorPos);
+        const sectionDoc = await getSectionDoc(editor);
 
         // Record which section is actually executing so a failure raised before
         // any response comes back (e.g. an unresolved-variable error, thrown
         // during variable resolution — before a request is even built) gets
         // attributed to this section by handleSendError/setError, not section 0.
-        useResponseStore.getState().setCurrentRequestSectionIndex(sectionIndex ?? null);
+        useResponseStore.getState().setCurrentRequestSectionIndex(sectionIndex);
         // Compare keeps runs per request (by separator uid), not per position.
         if (activeDocument?.id) {
-          useResponseRunsStore.getState().noteSection(activeDocument.id, sectionIndex ?? 0, sectionIdAt(editor.state.doc, sectionIndex ?? 0));
+          useResponseRunsStore.getState().noteSection(activeDocument.id, sectionIndex, sectionIdAt(sectionDoc, sectionIndex));
         }
 
         const filePath = activeDocument?.source ?? undefined;
@@ -132,9 +125,7 @@ export const useSendRestRequest = (_editor: Editor) => {
           editor,
           activeEnv,
           abortControllerRef.current.signal,
-          sectionIndex !== undefined
-            ? { sectionIndex, filePath, variablesFrom }
-            : { sectionPos: cursorPos, filePath, variablesFrom },
+          { sectionIndex, filePath, variablesFrom },
           onRequestBuilt
         );
 
@@ -157,7 +148,7 @@ export const useSendRestRequest = (_editor: Editor) => {
         }
 
         const sectionMeta = sectionIndex !== undefined
-          ? getSectionLabelAndColorByIndex(editor.state.doc, sectionIndex)
+          ? getSectionLabelAndColorByIndex(await getSectionDoc(editor), sectionIndex)
           : undefined;
 
         if (error instanceof UnresolvedVariablesError) {
@@ -235,6 +226,8 @@ export const useSendRestRequest = (_editor: Editor) => {
       }
 
       const split = splitDocumentIntoSections(docForCounting);
+      // Requests of linked files count as sections too, so their ids are looked up in the expanded document.
+      const sectionDoc = hasLinkedFiles ? editor.schema.nodeFromJSON(docForCounting) : editor.state.doc;
       const executableSections = await getExecutableSectionIndices(split);
 
       // A data block runs every request once per row of its data file.
@@ -276,7 +269,7 @@ export const useSendRestRequest = (_editor: Editor) => {
         failed?: { message: string; meta?: { sectionLabel?: string; sectionColorIndex?: number } },
       ) => {
         if (!tabId || !dataRow) return;
-        const label = getSectionLabelAndColorByIndex(editor.state.doc, sectionIdx)?.sectionLabel;
+        const label = getSectionLabelAndColorByIndex(sectionDoc, sectionIdx)?.sectionLabel;
         const stored = useResponseStore.getState().responses[tabId]?.[sectionIdx];
         const response = failed
           ? {
@@ -303,6 +296,7 @@ export const useSendRestRequest = (_editor: Editor) => {
         // section 0 (both get cleared after each response/error).
         useResponseStore.getState().setCurrentRequestTabId(tabId);
         useResponseStore.getState().setCurrentRequestSectionIndex(sectionIdx);
+        if (tabId) useResponseRunsStore.getState().noteSection(tabId, sectionIdx, sectionIdAt(sectionDoc, sectionIdx));
         try {
           const response = await requestOrchestrator.executeRequest(
             editor,
@@ -334,7 +328,7 @@ export const useSendRestRequest = (_editor: Editor) => {
           }
           // The section's request-separator label/color, so the error card
           // shows the real request name instead of falling back to "Request N".
-          const sectionMeta = getSectionLabelAndColorByIndex(editor.state.doc, sectionIdx);
+          const sectionMeta = getSectionLabelAndColorByIndex(sectionDoc, sectionIdx);
           const message = err instanceof Error ? err.message : String(err);
           if (err instanceof UnresolvedVariablesError) {
             // Record the error against *this* section (now correctly attributed,
@@ -398,6 +392,9 @@ export const useSendRestRequest = (_editor: Editor) => {
         useResponseStore.getState().setLoading(true, activeDocument?.id);
         useResponseStore.getState().setCurrentRequestTabId(activeDocument?.id ?? null);
       };
+      if (activeDocument?.id) {
+        useResponseRunsStore.getState().noteSection(activeDocument.id, sectionIndex, sectionIdAt(await getSectionDoc(editor), sectionIndex));
+      }
       abortControllerRef.current = new AbortController();
       try {
         await requestOrchestrator.executeRequest(
@@ -422,31 +419,13 @@ export const useSendRestRequest = (_editor: Editor) => {
         }
       }
     },
-    refetchFromElement: (element: HTMLElement) => {
-      // Compute section index by walking up from the clicked element to find
-      // its top-level ProseMirror ancestor, then counting separators before it.
-      // This works for both regular nodes and imported/linked blocks because
-      // the DOM tree always leads to the main editor's top-level children.
+    refetchFromElement: async (element: HTMLElement) => {
       try {
-        const proseDom = editor.view.dom;
-        let topLevelNode: HTMLElement | null = element;
-        while (topLevelNode && topLevelNode.parentElement !== proseDom) {
-          topLevelNode = topLevelNode.parentElement;
-        }
-        if (topLevelNode) {
-          let idx = 0;
-          let sibling = proseDom.firstElementChild;
-          while (sibling && sibling !== topLevelNode) {
-            const isSeparator =
-              sibling.getAttribute('data-type') === 'request-separator' ||
-              sibling.querySelector?.('[data-type="request-separator"]') !== null;
-            if (isSeparator) idx++;
-            sibling = sibling.nextElementSibling;
-          }
-          sectionIndexOverrideRef.current = idx;
-        }
+        sectionIndexOverrideRef.current = await sectionIndexOfElement(editor, element);
       } catch {
-        // Ignore — section detection will fall back to cursor/DOM-based approach
+        // Never fall back to the cursor's request: that could send a different one.
+        toast.error("Could not find the request to run");
+        return;
       }
       context.refetch();
     },

@@ -5,24 +5,9 @@ import { Tip } from "@/core/components/ui/Tip";
 import { toast } from "@/core/components/ui/sonner";
 import { useVoidenEditorStore } from "@/core/editors/voiden/VoidenEditor";
 import { useSendRequest } from "../hooks";
+import { sectionBlockPos } from "../utils/sectionDoc";
 
 const BUTTON = "p-1 text-comment hover:text-text transition-colors rounded flex-shrink-0 disabled:opacity-40 disabled:hover:text-comment";
-
-/**
- * Position of a section's first block: the top of the document for section 0, else the block
- * right after the Nth request separator (or the separator itself, if nothing follows it).
- */
-function sectionFirstBlockPos(doc: any, sectionIndex: number): number | null {
-  if (sectionIndex <= 0) return 0;
-  let seen = 0;
-  let found: number | null = null;
-  doc.forEach((child: any, offset: number) => {
-    if (found !== null || child.type.name !== "request-separator" || ++seen !== sectionIndex) return;
-    const after = offset + child.nodeSize;
-    found = after < doc.content.size ? after : offset;
-  });
-  return found;
-}
 
 /**
  * Per-section actions in the response panel's header: jump to the request in the editor,
@@ -45,9 +30,9 @@ export function SectionHeaderActions({
   const { runSection } = useSendRequest(editor as any);
   const live = editor && !editor.isDestroyed && editor.storage?.tabId === tabId ? editor : null;
 
-  const jump = () => {
+  const jump = async () => {
     if (!live) return;
-    const pos = sectionFirstBlockPos(live.state.doc, sectionIndex);
+    const pos = await sectionBlockPos(live, sectionIndex);
     if (pos === null) {
       toast.info("That request isn't in the file anymore");
       return;

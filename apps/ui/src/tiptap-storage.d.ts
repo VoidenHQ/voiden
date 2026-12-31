@@ -4,6 +4,8 @@ import "@tiptap/core";
 // fields Voiden attaches to it (editor identity + slash-command storage).
 declare module "@tiptap/core" {
   interface Storage {
+    /** The request a response panel shows, set by ResponseViewer. `sectionId` is as in responseRunsStore. */
+    responseSource?: { tabId: string; sectionId: string };
     panelId: string;
     tabId: string;
     source: string;

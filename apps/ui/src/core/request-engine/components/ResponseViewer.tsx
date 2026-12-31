@@ -17,6 +17,7 @@ import { parseMarkdown } from '@/core/editors/voiden/markdownConverter';
 import { proseClasses } from '@/core/editors/voiden/VoidenEditor';
 import UniqueID from '@/core/editors/voiden/extensions/uniqueId';
 import type { ResponseNodeType } from '../stores/responseStore';
+import { useRunKey } from '../stores/responseRunsStore';
 
 export interface ResponseViewerHandle {
   expandAll: () => void;
@@ -24,6 +25,9 @@ export interface ResponseViewerHandle {
 }
 
 interface ResponseViewerProps {
+  /** The tab and request this response belongs to. */
+  tabId: string;
+  sectionIndex: number;
   content: string | any; // Can be markdown string or doc JSON
   preferredActiveNode?: ResponseNodeType | null;
   onActiveNodeChange?: (nodeType: ResponseNodeType) => void;
@@ -35,6 +39,8 @@ interface ResponseViewerProps {
 }
 
 export const ResponseViewer = forwardRef<ResponseViewerHandle, ResponseViewerProps>(function ResponseViewer({
+  tabId,
+  sectionIndex,
   content,
   preferredActiveNode = null,
   onActiveNodeChange,
@@ -126,6 +132,10 @@ export const ResponseViewer = forwardRef<ResponseViewerHandle, ResponseViewerPro
       },
     },
   }, []);
+
+  // Lets a response block (a plugin's node view) add to the request it came from.
+  const sectionId = useRunKey(tabId, sectionIndex).slice(tabId.length + 1);
+  if (editor) editor.storage.responseSource = { tabId, sectionId };
 
   // Update content when the response changes — fast replace transaction,
   // not an editor rebuild.
