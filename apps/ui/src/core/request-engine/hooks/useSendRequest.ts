@@ -20,6 +20,7 @@ import { expandLinkedBlocksInDoc, expandLinkedFilesInDoc } from "@/core/editors/
 import { dataRowContext, findDataBlockAttrs, loadDocumentDataRows, type DataRowContext } from "../dataRows";
 import { useDataRunStore } from "../stores/dataRunStore";
 import { UnresolvedVariablesError } from "../utils/collectUnresolvedVariables";
+import { getSectionDoc } from "../utils/sectionDoc";
 import { getSectionLabelAndColorByIndex } from "@/core/editors/voiden/extensions/sectionIndicator";
 import {
   getExecutableSectionIndices,
@@ -123,7 +124,7 @@ export const useSendRestRequest = (_editor: Editor) => {
         useResponseStore.getState().setCurrentRequestSectionIndex(sectionIndex ?? null);
         // Compare keeps runs per request (by separator uid), not per position.
         if (activeDocument?.id) {
-          useResponseRunsStore.getState().noteSection(activeDocument.id, sectionIndex ?? 0, sectionIdAt(editor.state.doc, sectionIndex ?? 0));
+          useResponseRunsStore.getState().noteSection(activeDocument.id, sectionIndex ?? 0, sectionIdAt(await getSectionDoc(editor), sectionIndex ?? 0));
         }
 
         const filePath = activeDocument?.source ?? undefined;
@@ -402,7 +403,7 @@ export const useSendRestRequest = (_editor: Editor) => {
         useResponseStore.getState().setCurrentRequestTabId(activeDocument?.id ?? null);
       };
       if (activeDocument?.id) {
-        useResponseRunsStore.getState().noteSection(activeDocument.id, sectionIndex, sectionIdAt(editor.state.doc, sectionIndex));
+        useResponseRunsStore.getState().noteSection(activeDocument.id, sectionIndex, sectionIdAt(await getSectionDoc(editor), sectionIndex));
       }
       abortControllerRef.current = new AbortController();
       try {
