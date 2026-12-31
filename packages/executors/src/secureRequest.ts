@@ -15,6 +15,7 @@ import mimeTypes from 'mime-types'
 import type { RestApiRequestState } from './pipeline/types.js'
 import { executeWebSocket } from './websocket.js'
 import { executeGrpc } from './grpc.js'
+import { callGrpc, type GrpcStatus, type GrpcTransport } from './grpcCall.js'
 import { executeMcpOperation } from './mcp.js'
 import type { ClientCertificateConnectOptions, ResolvedClientCertificate } from './clientCertificates.js'
 import { createCookieFetch, mergeCookieHeader } from './cookies/fetch.js'
@@ -39,6 +40,10 @@ export interface SecureRequestAdapter {
   replaceVar(text: string): Promise<string>
   /** Read a file from the filesystem (required for binary uploads and multipart file params). */
   readFile?(filePath: string): Promise<Buffer>
+  /** Turn a path stored in a request into an absolute one (required to call a gRPC method from its .proto file). */
+  resolveFilePath?(filePath: string): Promise<string>
+  /** Proxy, CA certificates, TLS verification and timeout of a gRPC call. CLI only: the app makes its own calls. */
+  getGrpcTransport?(url: string, options?: { disableTlsVerification?: boolean }): GrpcTransport
   /**
    * Return an undici-compatible dispatcher and optional proxy metadata for a URL.
    * Electron passes an Agent or ProxyAgent; CLI omits this for plain fetch.
@@ -120,6 +125,8 @@ export interface SecureHttpResult {
    * `connection check only`: the channel reached the server, no method was invoked.
    */
   connectionCheckOnly?: string
+  /** How a gRPC call ended. `status` is then its code, where 0 is success. */
+  grpcStatus?: GrpcStatus
   protocol: string
   operationType?: string
   requestMeta: {
@@ -365,8 +372,50 @@ export async function executeSecureRequest(
     if (adapter.isElectron !== false) {
       return { kind: 'handoff', protocol: grpcProtocol, resolvedUrl: url, resolvedHeaders: headers, resolvedBody: body, requestState }
     }
-    // CLI: connect and return a connection report as a regular response body
     const grpc = requestState.grpc ?? {}
+
+    // CLI: call the method when the request says which one. `payload` is set by a sockets plugin
+    // that passes the message on in `body`; an older one leaves it out, and calling the method with
+    // an empty message instead would be worse than only checking the connection.
+    if (grpc['protoFilePath'] && grpc['service'] && grpc['method'] && grpc['payload'] !== undefined) {
+      const clientCertificate = await adapter.resolveClientCertificate?.(url, requestState.metadata?.client_certificate)
+      const protoFilePath = String(grpc['protoFilePath'])
+      const result = await callGrpc({
+        ...adapter.getGrpcTransport?.(url, tlsOverride(requestState)),
+        protocol: grpcProtocol,
+        url,
+        protoFilePath: await adapter.resolveFilePath?.(protoFilePath) ?? protoFilePath,
+        package: grpc['package'],
+        service: grpc['service'],
+        method: grpc['method'],
+        body,
+        metadata: headers,
+        clientCertificate: clientCertificate?.connect,
+        signal: adapter.signal,
+      })
+      const { grpcStatus } = result
+      return {
+        kind: 'http',
+        ok: !result.error && grpcStatus?.code === 0,
+        status: grpcStatus?.code ?? 0,
+        statusText: grpcStatus?.name ?? result.error ?? 'Connection Failed',
+        headers: [['content-type', 'application/json'], ...result.headers.filter(([key]) => key !== 'content-type')],
+        body: result.body === undefined ? null : Buffer.from(JSON.stringify(result.body, null, 2)),
+        ...(result.error ? { error: result.error } : {}),
+        ...(grpcStatus ? { grpcStatus } : {}),
+        protocol: grpcProtocol,
+        requestMeta: {
+          method: result.path,
+          url,
+          headers: Object.entries(headers).map(([key, value]) => ({ key, value })),
+          httpVersion: 'gRPC',
+          ...(clientCertificate ? { clientCertificate: clientCertificate.profile } : {}),
+          body,
+        },
+      }
+    }
+
+    // CLI: connect and return a connection report as a regular response body
     const result = await executeGrpc({
       protocol: grpcProtocol,
       url,

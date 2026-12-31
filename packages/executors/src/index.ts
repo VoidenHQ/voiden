@@ -2,6 +2,8 @@ export { replaceEnvVars } from './env.js'
 export type { WebSocketRequest, GrpcRequest, RunResult } from './types.js'
 export { executeWebSocket } from './websocket.js'
 export { executeGrpc } from './grpc.js'
+export type { GrpcCallRequest, GrpcCallResult, GrpcStatus, GrpcTransport } from './grpcCall.js'
+export { callGrpc } from './grpcCall.js'
 export type { McpOperation, McpRequest, McpOperationResult } from './mcp.js'
 export { executeMcpOperation } from './mcp.js'
 

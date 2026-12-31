@@ -288,20 +288,26 @@ function toRunResult(response: PipelineResponse, url: string, startMs: number): 
   const success = !response.error && !scriptCrashed && (
     checks.length > 0
       ? checks.every(e => e.passed === true)
+      : response.grpcStatus ? response.grpcStatus.code === 0
       : isHttpLike ? (statusCode >= 200 && statusCode < 400) : statusCode > 0
   )
+  // A gRPC error status is an answer, so assertions may expect it. When there are none to say
+  // what is wrong, the server's own message does.
+  const grpcError = !success && !checks.length && response.grpcStatus?.code
+    ? [response.grpcStatus.name, response.grpcStatus.message].filter(Boolean).join(': ')
+    : undefined
 
   const result: RunResult = {
     protocol:       response.protocol  ?? 'rest',
     method:         response.requestMeta?.method,
     url:            response.requestMeta?.url ?? response.url ?? url,
     success,
-    status:         response.statusCode || undefined,
+    status:         response.grpcStatus ? response.grpcStatus.code : response.statusCode || undefined,
     statusText:     response.statusMessage || undefined,
     durationMs,
     size:           response.bytesContent || undefined,
     body,
-    error:          response.error,
+    error:          response.error ?? grpcError,
     requestHeaders,
     requestBody:    response.requestBody,
     responseHeaders,

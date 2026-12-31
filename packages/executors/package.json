@@ -37,6 +37,7 @@
   },
   "dependencies": {
     "@grpc/grpc-js": "^1.10.0",
+    "@grpc/proto-loader": "^0.7.13",
     "@modelcontextprotocol/client": "^2.6.0",
     "mime-types": "^2.1.35",
     "tough-cookie": "^6.0.0",

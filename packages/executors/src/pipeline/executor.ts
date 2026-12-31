@@ -46,7 +46,7 @@ export async function executeRequestPipeline(
     const isGrpc = url.startsWith('grpc://') || url.startsWith('grpcs://')
     const isGraphQLSubscription =
       options.protocolType === 'graphql' && options.operationType === 'subscription'
-    const isSpecialProtocol = isWebSocket || isGrpc || isGraphQLSubscription
+    let isSpecialProtocol = isWebSocket || isGrpc || isGraphQLSubscription
 
     // ── Stage 1: Pre-processing ───────────────────────────────────────────────
     let preProcessingCancelled = false
@@ -99,8 +99,13 @@ export async function executeRequestPipeline(
       signal ? { aborted: signal.aborted } : undefined,
     )
 
+    // A URL like {{HOST}} only shows its scheme once the adapter has filled it in.
+    const isGrpcResult = Boolean(adapterResponse.grpcStatus || adapterResponse.connectionCheckOnly)
+    isSpecialProtocol ||= isGrpcResult
+
     // Network / connection error
-    if (!adapterResponse.status && adapterResponse.statusText) {
+    // (a gRPC call that succeeded has status 0 too)
+    if (!adapterResponse.status && adapterResponse.statusText && !adapterResponse.grpcStatus) {
       return {
         statusCode: 0,
         protocol: adapterResponse.protocol,
@@ -146,7 +151,19 @@ export async function executeRequestPipeline(
 
     // ── WebSocket / gRPC / GraphQL subscription ───────────────────────────────
     if (isSpecialProtocol) {
-      const baseResponse: PipelineResponse = adapterResponse
+      // A gRPC result has a body and headers, which assertions and captures read the same way as
+      // REST ones. The others report themselves.
+      const baseResponse: PipelineResponse = isGrpcResult
+        ? {
+            ...adapterResponse,
+            headers,
+            contentType: 'application/json',
+            body,
+            url: adapterResponse.requestMeta?.url ?? requestState.url,
+            elapsedTime: endTime - startTime,
+            bytesContent: adapterResponse.body?.length ?? 0,
+          }
+        : adapterResponse
       const responseState: RestApiResponseState = {
         status: baseResponse.statusCode,
         statusText: baseResponse.statusMessage,

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { isIP } from 'node:net'
 import net from 'node:net'
 import tls from 'node:tls'
-import type { ClientCertificateConnectOptions } from '@voiden/executors'
+import type { ClientCertificateConnectOptions, GrpcTransport } from '@voiden/executors'
 
 /**
  * Network, proxy, and TLS configuration for `@voiden/runner` HTTP execution.
@@ -265,6 +265,35 @@ export function resolveCliProxyForUrl(
 
   if (!rawProxy || !rawProxy.trim()) return null
   return parseProxyUrl(rawProxy)
+}
+
+/**
+ * Proxy, CA certificates, TLS verification and timeout for a gRPC call, from the same flags and
+ * environment variables as HTTP requests: `grpcs://` follows the HTTPS settings, `grpc://` the HTTP ones.
+ *
+ * @throws when the proxy itself is `https://`, which gRPC cannot tunnel through.
+ * @example
+ * resolveCliGrpcTransport('grpcs://api.example.com', { proxy: 'http://localhost:8080' }, {})
+ */
+export function resolveCliGrpcTransport(
+  targetUrl: string,
+  network?: CliNetworkOptions,
+  env: Record<string, string> = {},
+  options?: { disableTlsVerification?: boolean },
+): GrpcTransport {
+  const proxy = resolveCliProxyForUrl(targetUrl.replace(/^grpc(s?):/i, 'http$1:'), network, env)
+  if (proxy?.isHttps) {
+    throw new Error(`gRPC requests need an http:// proxy, but ${proxy.origin} is https://`)
+  }
+  const ca = resolveCliExtraCa(network, env)
+  const credentials = proxy?.authHeader && Buffer.from(proxy.authHeader.slice('Basic '.length), 'base64').toString()
+
+  return {
+    ...(ca ? { ca } : {}),
+    disableTlsVerification: options?.disableTlsVerification ?? resolveCliTlsDisabled(network, env),
+    ...(proxy ? { proxy: { address: `${proxy.host.includes(':') ? `[${proxy.host}]` : proxy.host}:${proxy.port}`, ...(credentials ? { credentials } : {}) } } : {}),
+    timeoutMs: network?.timeoutMs ?? DEFAULT_CLI_TIMEOUT_MS,
+  }
 }
 
 function mergeCaCertificates(

@@ -9526,6 +9526,7 @@ __metadata:
   resolution: "@voiden/executors@workspace:packages/executors"
   dependencies:
     "@grpc/grpc-js": "npm:^1.10.0"
+    "@grpc/proto-loader": "npm:^0.7.13"
     "@modelcontextprotocol/client": "npm:^2.6.0"
     "@types/mime-types": "npm:^2.1.4"
     "@types/node": "npm:^20.14.10"

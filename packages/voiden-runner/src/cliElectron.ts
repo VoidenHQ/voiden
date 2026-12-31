@@ -27,10 +27,10 @@ import {
   describeRequestError,
 } from '@voiden/executors'
 import type { RestApiRequestState } from '@voiden/sdk'
-import { readFile } from 'node:fs/promises'
+import { access, readFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { applyProcessVarsToState, resolveProcessVarValue } from './runtimeVars.js'
-import { createCliDispatcher, ensureUndiciAgent, type CliNetworkOptions } from './dispatcher.js'
+import { createCliDispatcher, ensureUndiciAgent, resolveCliGrpcTransport, type CliNetworkOptions } from './dispatcher.js'
 import { resolveDataVariables } from '@voiden/executors'
 
 /**
@@ -73,6 +73,18 @@ async function readProjectFile(filePath: string, projectRoot: string | undefined
     }
     throw err
   }
+}
+
+/** The absolute path of a project file, by the same rules as readProjectFile. */
+async function resolveProjectFile(filePath: string, projectRoot: string = process.cwd()): Promise<string> {
+  const isGenuinelyAbsolute = process.platform === 'win32'
+    ? /^([A-Za-z]:[/\\]|[/\\]{2})/.test(filePath)
+    : isAbsolute(filePath)
+  const inProject = join(projectRoot, filePath)
+  if (!isGenuinelyAbsolute) return inProject
+
+  const exists = (path: string) => access(path).then(() => true, () => false)
+  return !(await exists(filePath)) && await exists(inProject) ? inProject : filePath
 }
 
 /** A row of the request's cookies table. */
@@ -152,6 +164,8 @@ function buildCliSecureAdapter(params: {
   return {
     replaceVar,
     readFile: (filePath: string) => readProjectFile(filePath, projectRoot),
+    resolveFilePath: (filePath: string) => resolveProjectFile(filePath, projectRoot),
+    getGrpcTransport: (url, options) => resolveCliGrpcTransport(url, network, env, options),
     getDispatcher: (url, clientCertificate, options) =>
       createCliDispatcher(url, network, env, clientCertificate, options),
     resolveClientCertificate: (url, choice) =>
@@ -160,7 +174,7 @@ function buildCliSecureAdapter(params: {
     timeoutMs,
     signal,
     cookieJar,
-    isElectron: false, // CLI: connect inline and return a report in the body
+    isElectron: false, // CLI: make the WS/gRPC connection inline and return the outcome as the response
   }
 }
 
@@ -241,8 +255,9 @@ async function sendSecure(
       protocol:      result.protocol,
       operationType: result.operationType,
       requestMeta:   result.requestMeta,
-      // Carried to the printed result: gRPC only checks the channel, and a run that
-      // says nothing else is read as a passing call (#727).
+      ...(result.grpcStatus ? { grpcStatus: result.grpcStatus } : {}),
+      // Carried to the printed result: without a method to call, gRPC only checks the channel,
+      // and a run that says nothing else is read as a passing call (#727).
       ...(result.connectionCheckOnly ? { connectionCheckOnly: result.connectionCheckOnly } : {}),
     }
 

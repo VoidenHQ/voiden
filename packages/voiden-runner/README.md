@@ -1043,5 +1043,17 @@ voiden-runner run login.void get-users.void create-post.void \
 |---|---|
 | REST (HTTP/HTTPS) | `method`, `url`, `headers-table`, `query-table`, `json_body`, … |
 | WebSocket (`ws://` / `wss://`) | `socket-request`, `surl`, `smethod` |
-| gRPC (`grpc://` / `grpcs://`) | `socket-request`, `proto`, `grpc-messages-node` |
+| gRPC (`grpc://` / `grpcs://`) | `socket-request`, `proto`, `headers-table` (metadata), `json_body` (message) |
 | GraphQL | `gqlquery`, `gqlvariables` |
+
+### gRPC
+
+A request with a proto file, a service and a method calls that method: unary, or streaming in either direction.
+
+- **Message:** the `json_body` block, with the field names of the `.proto` file. For client and bidirectional streaming, a JSON list sends one message per item.
+- **Response:** `body` is the decoded message, or a list of messages when the method streams its response. `int64` values are strings and `bytes` are base64.
+- **Status:** `status` is the gRPC code, so `0` is success. Without assertions any other code fails the request; with assertions they decide, so you can expect `status` to equal `5` (`NOT_FOUND`). `headers.grpc-message` has the server's message.
+- **TLS and proxy:** `--insecure`, `--proxy`, `--no-proxy`, `NODE_EXTRA_CA_CERTS` and the client certificates in `.voiden/certificates.yaml` apply. The proxy itself must be `http://`.
+- **Limits:** a call stops after 5 minutes, and a stream after 100,000 messages.
+
+Without a proto file or a method, the runner only checks that the server can be reached and labels the result `connection check only`.
