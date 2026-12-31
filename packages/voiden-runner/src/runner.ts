@@ -20,6 +20,7 @@ import { readFileSync, existsSync } from 'fs'
 import { join } from 'path'
 import {
   requestOrchestrator,
+  hookRegistry,
   classifyBlockVersion,
   blockVersionMismatchKind,
   parseVoidFile,
@@ -33,6 +34,7 @@ import {
 import type { PipelineResponse, LinkedBlockResolver } from '@voiden/executors'
 import { MemoryJar, type FileJar } from '@voiden/executors'
 import { createCliElectron, createCliScriptSendRequest, resolveCliVariables, type CookieRow } from './cliElectron.js'
+import { registerCoreAuthHook } from './oauth2.js'
 import type { CliNetworkOptions } from './dispatcher.js'
 import { loadEnabledPlugins } from './plugins/loader.js'
 import { getInstalledPluginInfo } from './plugins/versionInfo.js'
@@ -440,6 +442,9 @@ export async function runVoidFile(
 
   // Use pre-loaded plugins if provided (multi-file session), otherwise load fresh.
   const activePlugins = options.activePlugins ?? await loadEnabledPlugins(verbose, skipPlugins)
+  // Auth support lives in the runner core so it also applies when callers pass
+  // an empty/preloaded plugin list. Duplicate registration is a no-op.
+  registerCoreAuthHook(hookRegistry, 'request-compilation')
 
   const projectRoot = options.projectRoot ?? process.cwd()
   const content  = readFileSync(filePath, 'utf-8')
@@ -537,6 +542,7 @@ export async function runVoidFile(
     ;(editor as any).__cliEnv         = env
     ;(editor as any).__cliVars        = runtimeVars   // shared reference — mutations propagate
     ;(editor as any).__cliReplaceVariables = (text: string) => resolveCliVariables(text, env, runtimeVars, options.data)
+    ;(editor as any).__cliNetwork     = options.network
     ;(editor as any).__cliCookies     = cookieJar     // → voiden.cookies in scripts
     ;(editor as any).__cliIteration   = scriptIteration(options.iteration, options.data) // → voiden.iteration in scripts
     const requestJar = cookieJarTurnedOff(normalizedBlocks) ? undefined : cookieJar

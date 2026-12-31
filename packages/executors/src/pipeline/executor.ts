@@ -93,6 +93,10 @@ export async function executeRequestPipeline(
       )
     }
 
+    if (requestState?.metadata?.authError) {
+      throw new Error(requestState.metadata.authError)
+    }
+
     // ── Stages 3, 4, 6, 7 — delegated to the IPC adapter ────────────────────
     const adapterResponse = await ipcAdapter.request.sendSecure(
       requestState,

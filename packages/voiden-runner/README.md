@@ -703,12 +703,15 @@ Replaces `{{$faker.category.method(args)}}` patterns before the request is sent.
 
 Reads the `auth` block and injects authentication into the request.
 
-**Auth types in the runner:** `bearer` `basic` `apiKey` (header or query)
+**Auth types in the runner:** `bearer` `basic` `apiKey` (header or query), `oauth2`
+(client credentials, password and refresh token flows), `awsSignature`, `hawk`, `digest`, `ntlm`.
 
-OAuth 2.0, OAuth 1.0, AWS SigV4, Digest, NTLM — require the desktop app and
-emit a warning when encountered in the runner.
+OAuth 2.0 browser flows (`authorization_code`, `implicit`) and auth types that
+cannot run headlessly fail the request before it is sent, with a clear message.
 
-`{{KEY}}` patterns in token/key/value fields are resolved from system env and the `--env` file.
+OAuth 2.0 tokens are cached for the run until they expire, and secret values
+are masked in output and reports. `{{KEY}}` patterns in auth fields resolve from
+system env and the `--env` file.
 
 ---
 
