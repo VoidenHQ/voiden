@@ -1,6 +1,6 @@
 /** Host and path of a saved URL. The URL parser would lowercase and escape `{{NAME}}`, so those URLs are cut as text. */
 export function urlLabel(url: string): string {
-  if (url.includes('{{')) {
+  if (url.startsWith('/') || url.includes('{{')) {
     return url.replace(/^[a-z][a-z\d+.-]*:\/\//i, '').replace(/[?#].*$/s, '');
   }
   try {
